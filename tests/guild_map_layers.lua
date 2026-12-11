@@ -34,12 +34,13 @@ C_Map = {
     GetMapInfo = function() return { mapType = 3 } end,
 }
 function CreateFrame()
-    local frame = { scripts = {} }
-    function frame:RegisterEvent() end
+    local frame = { scripts = {}, events = {} }
+    function frame:RegisterEvent(event) self.events[event] = true end
     function frame:SetScript(event, callback) self.scripts[event] = callback end
     frames[#frames + 1] = frame
     return frame
 end
+local createEventFrame = CreateFrame
 C_Timer = { After = function(delay, callback)
     timers[#timers + 1] = { at = now + delay, callback = callback }
 end }
@@ -49,6 +50,8 @@ function LibStub(name)
 end
 local private = {}
 assert(loadfile(root .. "iRC_Core.lua"))("iRC", private)
+assert(addon.LayerDetectionUnavailable, "Forever disables layer detection at startup")
+addon.LayerDetectionUnavailable = false -- Exercise the legacy path with readable layer identifiers.
 addon.LayerWireVersion = "8"
 
 function addon:GetSettings() return settings end
@@ -224,3 +227,50 @@ insideInstance = true
 map:UpdateLocalLayerDisplay()
 assert(not panel.shown, "the visible panel remains automatically hidden inside instances")
 print("PASS: panel visibility is independent of background world-data collection")
+
+addon.LayerDetectionUnavailable = true
+addon.LayerRegistry, addon.LayerPeers, addon.LayerSync = nil, nil, nil
+function CreateFrame(_, name)
+    assert(name ~= "iRCLocalLayerPanel", "Forever does not create the floating layer panel")
+    return createEventFrame()
+end
+for _, module in ipairs({ "iRC_LayerRegistry.lua", "iRC_LayerPeers.lua", "iRC_LayerSync.lua", "iRC_GuildMap.lua" }) do
+    assert(loadfile(root .. module))("iRC", private)
+end
+assert(not addon.LayerRegistry and not addon.LayerPeers and not addon.LayerSync, "Forever skips layer sharing modules")
+map, events = addon.GuildMap, frames[#frames]
+assert(not events.events.UPDATE_MOUSEOVER_UNIT and not events.events.NAME_PLATE_UNIT_ADDED
+    and not events.events.PLAYER_TARGET_CHANGED and not events.events.SHARD_TRANSFER,
+    "Forever does not subscribe to layer-only events")
+insideInstance = false
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+readsBefore, requestsBefore, broadcastsBefore = guidReads, #requests, #broadcasts
+for index, realm in ipairs({ 9321, 2326, 53031, 4312 }) do
+    guids.mouseover = "Creature-0-" .. realm .. "-1-100-100-" .. index
+    assert(not map:ObserveLocalLayer("mouseover", "mouseover"))
+end
+assert(not map:RefreshLocalLayerEvidence() and not map:GetLocalLayer() and guidReads == readsBefore
+    and #requests == requestsBefore and #broadcasts == broadcastsBefore,
+    "obfuscated NPC GUIDs produce no scans, estimates, or network requests")
+map:SetLayerPanelShown(false)
+assert(settings.showLayerPanel == true, "unsupported controls preserve prior player settings")
+
+function addon:IsGuildConnectionActive() return true end
+function addon:GetConnectionRules() return { guildMapEnabled = true } end
+function addon:IsGuildMemberName(name) return name == "Guild Peer" end
+function addon:AcceptIncomingAddonTraffic() return true end
+function addon:IsLowTrafficMode() return false end
+function GetInstanceInfo() return "World", "none" end
+C_Map.GetPlayerMapPosition = function() return { GetXY = function() return 0.4, 0.5 end } end
+local mapPackets = {}
+function addon:SendAddonTraffic(_, message)
+    mapPackets[#mapPackets + 1] = message
+    return true
+end
+assert(map:BroadcastPosition(true) and #mapPackets == 1 and mapPackets[1] == "MAP_POS\t1\t1415\t4000\t5000",
+    "Forever still shares normal guild map positions")
+events.scripts.OnEvent(events, "CHAT_MSG_ADDON", addon.Prefix, "MAP_LAYER\t2\t1415\t7\t9321\t1", "GUILD", "Guild Peer")
+assert(not map:GetUserLayer("Guild Peer"), "an older client's layer report cannot repopulate the disabled display")
+events.scripts.OnEvent(events, "CHAT_MSG_ADDON", addon.Prefix, "MAP_POS\t1\t1415\t4000\t5000", "GUILD", "Guild Peer")
+assert(map.positions["guild peer"].x == 0.4, "Forever still receives normal guild map positions")
+print("PASS: Forever disables layer scans and estimates while preserving guild position sharing")

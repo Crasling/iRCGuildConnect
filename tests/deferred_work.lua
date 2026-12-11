@@ -120,3 +120,23 @@ advance(0.5)
 assert(#errors == 1 and tostring(errors[1]):find("expected queued failure", 1, true), "callback failures are reported")
 assert(latest == "continued", "one failed callback does not stall the queue")
 print("PASS: short combat gaps, latest updates, combat-safe replies, secret guards, and queue recovery")
+
+local instanceType = "pvp"
+function IsInInstance() return instanceType ~= "none", instanceType end
+local checks = {}
+for iteration = 1, 20 do
+    for _, key in ipairs({ "guild-map", "group-rules", "roster-races" }) do
+        assert(addon:DeferPvPRosterCheck(key, function() checks[key] = iteration end))
+    end
+    if iteration < 20 then advance(0.09) end
+end
+assert(next(checks) == nil and #timers == 1, "one timer covers every roster handler in the burst")
+advance(0.4)
+assert(checks["guild-map"] == 20 and checks["group-rules"] == 20 and checks["roster-races"] == 20,
+    "the fixed window executes the latest group, map, and race check even during continuous changes")
+assert(addon:DeferPvPRosterCheck("guild-map", function() checks["guild-map"] = "stale" end))
+instanceType = "none"
+assert(not addon:DeferPvPRosterCheck("guild-map", function() end), "an ordinary roster event runs immediately")
+advance(2.1)
+assert(checks["guild-map"] == 20, "an immediate world update supersedes the queued battleground check")
+print("PASS: battleground roster handlers share a bounded batch and cancel stale checks on return to the world")

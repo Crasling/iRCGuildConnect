@@ -45,6 +45,12 @@ function methods:SetWordWrap(value) self.wordWrap = value end
 function methods:CreateFontString(_, _, template) return widget("FontString", self, template) end
 function methods:CreateTexture() return widget("Texture", self) end
 function methods:SetTexture(value) self.texture = value end
+function methods:SetKeepModelOnHide(value) self.keepModelOnHide = value end
+function methods:SetUnit(value)
+    if self.kind == "PlayerModel" and not self:IsVisible() and not self.keepModelOnHide then return false end
+    self.unit = value
+    return true
+end
 function methods:SetScript(event, callback) self.scripts[event] = callback end
 function methods:HookScript(event, callback)
     self.hooks[event] = self.hooks[event] or {}
@@ -130,7 +136,7 @@ sourceFile:close()
 local boundary = assert(source:find("-- Page refresh and window lifecycle", 1, true))
 local render = assert(load(source:sub(1, boundary - 1)
     .. "\nreturn { create = makeRaceCard, set = setRaceCard, height = guildCardHeight, ui = UI, overview = updateGuildOverview,"
-    .. " memberSearch = applyMemberSearch, memberSort = createMemberSortDropdown,"
+    .. " memberSearch = applyMemberSearch, memberSort = createMemberSortDropdown, progress = updateProgress,"
     .. " directory = function(frame, view, filter) guildStatsView, guildStatsFilter = view, filter; return updateRaceOverview(frame) end }",
     "@iRC_MainUI.lua"))("iRC", private)
 
@@ -227,15 +233,18 @@ local function horizontalBounds(object, root)
     local left = anchor.position - width * anchor.fraction
     return left, left + width
 end
-local function assertRowColumns(row, width)
+local function assertRowColumns(row, width, statCount)
     assert(row:GetHeight() <= 44, "names and metrics stay in one slim row")
     assert(row.race.wordWrap == false and row.tag.wordWrap == false, "guild names and tags never wrap")
     local fields = { row.iconFrame, row.race, row.tag }
-    for _, stat in ipairs(row.stats) do
-        fields[#fields + 1] = stat
+    for index, stat in ipairs(row.stats) do
+        local visible = index <= (statCount or #row.stats)
         assert(not stat.label or not stat.label:IsVisible(), "metric labels belong to shared column headings")
-        assert(stat.value:IsVisible(), "all three numeric metrics remain visible")
-        assert(stat.value:GetStringWidth() <= stat:GetWidth(), "guild member counts fit their aligned numeric columns")
+        assert(stat.value:IsVisible() == visible, "the current view controls which metrics are visible")
+        if visible then
+            fields[#fields + 1] = stat
+            assert(stat.value:GetStringWidth() <= stat:GetWidth(), "the metrics fit their aligned numeric columns")
+        end
     end
     if row.rowAge:IsVisible() then fields[#fields + 1] = row.rowAge end
     fields[#fields + 1] = row.expandButton
@@ -281,14 +290,21 @@ assert(card.detailsGuildName:IsVisible() and card.detailsGuildName:GetText() == 
 assert(visibleText(card):find(live.guildDescription, 1, true), "expanded information includes the guild description")
 assert(visibleText(card):find("Saved Contact", 1, true), "expanded information includes published contacts")
 local raidPreview = deepCopy(live)
-raidPreview.progress = { PVE = { raids = {
+raidPreview.progress = { PVE = { completed = 1, partial = 1, total = 3, raids = {
     { id = 684, count = 40, size = 40, state = "CLEARED" },
     { id = 62034, count = 10, size = 20, state = "YELLOW" },
     { id = 62035, count = 0, size = 10, state = "NONE" },
 } } }
 addon.Colors.Green, addon.Colors.Yellow, addon.Colors.Gray, addon.Colors.Reset =
     "|cFF00FF00", "|cFFFFFF00", "|cFF808080", "|r"
-render.set(card, raidPreview, true)
+for _, width in ipairs({ 496, 651 }) do
+    card:SetWidth(width)
+    render.set(card, raidPreview, false, "PVE")
+    assertRowColumns(card, width, 1)
+    assert(card.stats[1].value:GetText() == "|cFF00FF001|r+|cFFFFFF001|r",
+        "the leaderboard keeps full and half-team clears together")
+end
+render.set(card, raidPreview, true, "PVE")
 local raidRichText = card.progressText:GetText()
 local raidText = plainText(raidRichText)
 assert(raidText:find("Onyxia's Lair: Cleared (1/1)", 1, true)
@@ -305,6 +321,87 @@ assert(not card.classBar:IsVisible() and not visibleText(card):find("Saved Conta
 assert(not card.details:IsVisible(), "collapsing hides the detail panel")
 assert(not card.groupOutline:IsVisible() and not card.groupBackground:IsVisible(),
     "collapsing clears the selected group styling")
+
+do
+    local oldFrame, oldRefresh, oldProgress = render.ui.frame, render.ui.Refresh, addon.Progress
+    local oldUnitName, oldAchievementInfo, oldIsSecret = UnitName, GetAchievementInfo, addon.IsSecretValue
+    local oldUnitVisible, oldGroupSize = UnitIsVisible, GetNumSubgroupMembers
+    addon.IsSecretValue = function() return false end
+    function UnitName(unit)
+        if unit == "player" then return "First Main" end
+        if unit == "party1" then return "Third Main" end
+    end
+    function UnitIsVisible(unit) return unit == "player" end
+    function GetNumSubgroupMembers() return 1 end
+    function GetAchievementInfo(id)
+        return id, "Challenge " .. id, 0, false, nil, nil, nil, "", nil, 1000 + id
+    end
+    local reports = {
+        ["first main"] = { PVE = { { id = 1, earned = true }, { id = 2, earned = true } }, pvpRank = 8 },
+        ["second main"] = { PVE = { { id = 1, earned = true } }, pvpRank = 11 },
+        ["third main"] = { PVE = { { id = 1, earned = true }, { id = 2, earned = true }, { id = 3, earned = true } } },
+        ["fourth main"] = { PVE = { { id = 1, earned = false } } },
+    }
+    addon.Progress = {
+        GetReports = function() return reports end,
+        GetPVPRankTitle = function(_, rank) if rank > 0 then return "Title " .. rank end end,
+    }
+    local frame = {
+        category = "Progress", progressRows = {}, scroll = widget("ScrollFrame", parent),
+        contentTitle = widget("FontString", parent), contentSubtitle = widget("FontString", parent),
+    }
+    frame.scroll:SetHeight(300)
+    frame.scrollContent = widget("Frame", frame.scroll)
+    frame.scrollContent:SetWidth(651)
+    render.ui.frame = frame
+    render.ui.Refresh = function() render.progress(frame) end
+
+    render.progress(frame)
+    local podium = frame.progressPodium
+    assert(podium:IsShown() and podium.cards[1].entry.name == "Third Main"
+        and podium.cards[2].entry.name == "First Main" and podium.cards[3].entry.name == "Second Main",
+        "the PvE podium ranks the three leading guild characters by earned challenges")
+    assert(#frame.progressEntries == 4 and frame.progressEntries[4].name == "Fourth Main",
+        "the roster keeps zero-progress members and deduplicates aliases")
+    assert(podium.cards[1].points[1][1] == "BOTTOM" and podium.cards[2].points[1][1] == "BOTTOMLEFT"
+        and podium.cards[3].points[1][1] == "BOTTOMRIGHT"
+        and podium.cards[1]:GetHeight() > podium.cards[2]:GetHeight(),
+        "the lead card sits higher between the two runners-up")
+    assert(podium.cards[2].model:IsShown() and podium.cards[2].model.unit == "player"
+        and not podium.cards[2].icon:IsShown() and podium.cards[1].icon:IsShown(),
+        "a matching in-world unit gets its model and an unavailable unit uses its class icon")
+    frame.scroll:SetVerticalScroll(frame.progressRowsTop + 45)
+    render.ui:RenderProgressRows()
+    assert(frame.progressRows[1].entry.name == "First Main", "scrolling reuses rows below the podium")
+
+    podium.cards[2]:Fire("OnClick")
+    assert(frame.progressSelectedName == "First Main" and not podium:IsShown() and frame.progressRowsTop == 0,
+        "selecting a podium member opens their challenge list at the top")
+    assert(frame.progressRows[1].name:GetText() == "Challenge 1" and frame.progressRows[1].icon.texture == 1001,
+        "the detail list shows the achievement's name and icon")
+
+    frame.progressSelectedName, frame.progressBucket = nil, "PVP"
+    render.progress(frame)
+    assert(podium:IsShown() and podium.cards[1].entry.name == "Second Main"
+        and podium.cards[1].status:GetText() == "Title 11" and podium.cards[2].entry.name == "First Main"
+        and not podium.cards[3]:IsShown(), "the PvP podium uses reported titles and hides unused places")
+    assert(frame.progressEntries[3].status == "No report", "missing reports stay distinct from zero progress")
+    podium.cards[2]:Fire("OnClick")
+    reports["first main"].pvpRank = 12
+    frame.progressSelectedName = nil
+    render.progress(frame)
+    local winner = podium.cards[1]
+    assert(winner.model:IsShown() and winner.model.unit == "player" and not winner.icon:IsShown(),
+        "a new model loads before the podium becomes visible again")
+    reports = {}
+    render.progress(frame)
+    assert(not podium:IsShown() and frame.progressRowsTop == 0 and frame.progressRows[1]:IsShown(),
+        "rosters without progress show normal member rows without a podium")
+    render.ui.frame, render.ui.Refresh, addon.Progress = oldFrame, oldRefresh, oldProgress
+    UnitName, GetAchievementInfo, addon.IsSecretValue = oldUnitName, oldAchievementInfo, oldIsSecret
+    UnitIsVisible, GetNumSubgroupMembers = oldUnitVisible, oldGroupSize
+    print("PASS: PvE and PvP podiums, character models, missing reports, scrolling and challenge details")
+end
 
 local anotherGuild = deepCopy(live)
 anotherGuild.guildName = "Another Guild"

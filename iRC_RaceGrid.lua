@@ -39,6 +39,7 @@ local PREFIX_SCOPES = {
     [LAYER_PREFIX] = "race-layer",
     [ADMIN_PREFIX] = "race-admin",
 }
+if iRC.LayerDetectionUnavailable then PREFIX_SCOPES[LAYER_PREFIX] = nil end
 
 -- Protocol validation and channel transport --------------------------------
 
@@ -771,6 +772,7 @@ function RaceGrid:IsEnabled()
 end
 
 function RaceGrid:IsLayerChannelReady()
+    if iRC.LayerDetectionUnavailable then return false end
     if iRC.LayerSync and iRC.LayerRegistry then return true end
     if iRC.GetGuildKey and iRC:GetGuildKey() ~= nil or getChannelId() ~= nil then return true end
     return iRC.GuildMap and iRC.GuildMap.GetLayerGroupDistribution
@@ -825,7 +827,7 @@ local function sendSharedLayer(payload)
 end
 
 function RaceGrid:BroadcastLayerState(layer)
-    if type(layer) ~= "table" then return false end
+    if iRC.LayerDetectionUnavailable or type(layer) ~= "table" then return false end
     local zoneUID = math.floor(tonumber(layer.zoneUID) or 0)
     local serverId = math.floor(tonumber(layer.serverId) or -1)
     local instanceId = math.floor(tonumber(layer.instanceId) or -1)
@@ -853,6 +855,7 @@ function RaceGrid:RequestLayerAssignment(layer)
 end
 
 function RaceGrid:BroadcastLayerTransition(mapId)
+    if iRC.LayerDetectionUnavailable then return false end
     mapId = math.floor(tonumber(mapId) or 0)
     if mapId <= 0 then return false end
     local payload = table.concat({ "LAYER_TRANSITION", LAYER_WIRE_VERSION, tostring(mapId) }, SEP)
@@ -898,11 +901,6 @@ function RaceGrid:ScheduleChannelJoin(delay)
             RaceGrid:ScheduleChannelJoin(3)
         end
     end)
-end
-
-function RaceGrid:Disable()
-    invalidateChannelRoster()
-    if LeaveChannelByName and getChannelId() then LeaveChannelByName(CHANNEL_NAME) end
 end
 
 -- Local guild report construction ------------------------------------------
@@ -2559,9 +2557,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= iRC.Name then return end
         local gridReady = registerPrefix(GRID_PREFIX)
-        local layerReady = registerPrefix(LAYER_PREFIX)
         local adminReady = registerPrefix(ADMIN_PREFIX)
-        registerPrefix("LayerSwap")
+        local layerReady
+        if not iRC.LayerDetectionUnavailable then
+            layerReady = registerPrefix(LAYER_PREFIX)
+            registerPrefix("LayerSwap")
+        end
         iRC:DebugMsg(string.format("Comms initialized: %s/%s=%s, %s/%s=%s, %s/%s=%s.",
             GRID_PREFIX, WIRE_VERSION, tostring(gridReady == true),
             LAYER_PREFIX, LAYER_WIRE_VERSION, tostring(layerReady == true),
@@ -2569,12 +2570,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LOGIN" then
         invalidateChannelRoster()
         channelJoinStartedAt = GetTime and GetTime() or 0
-        if getChannelId() and LeaveChannelByName then
-            -- WoW may remember and autojoin a custom channel before addons run.
-            -- Release that premature slot so General/Trade can reclaim their
-            -- normal numbers, then rejoin through the delayed path below.
-            LeaveChannelByName(CHANNEL_NAME)
-        end
+        -- Reuse the channel if WoW restored it. The delayed join handles
+        -- sessions that still need a channel slot.
+        if getChannelId() then hideChannelFromChatWindows(CHANNEL_NAME) end
         RaceGrid:ScheduleChannelJoin(10)
         -- Let WoW finish restoring the player's normal chat channels before
         -- adding any hidden data channels.
@@ -2595,12 +2593,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHANNEL_UI_UPDATE" then
         invalidateChannelRoster()
         if getChannelId() then
-            if not channelJoinReady and LeaveChannelByName then
-                LeaveChannelByName(CHANNEL_NAME)
-            else
-                hideChannelFromChatWindows(CHANNEL_NAME)
-                if iRC.LayerSync then iRC.LayerSync:OnChannelReady() end
-            end
+            hideChannelFromChatWindows(CHANNEL_NAME)
+            if iRC.LayerSync then iRC.LayerSync:OnChannelReady() end
         elseif not channelJoinReady and channelJoinStartedAt > 0 and hasRestoredServerChannel() then
             -- Wait for the rest of Blizzard's auto-joined channels to settle.
             RaceGrid:ScheduleChannelJoin(3)
@@ -2616,7 +2610,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         local prefix, message, distribution, sender = ...
         if iRC:HasSecretValues(prefix, message, distribution, sender) then return end
         if prefix == "LayerSwap" then
-            if iRC:AcceptIncomingAddonTraffic(prefix, message, distribution, sender, "layerswap")
+            if not iRC.LayerDetectionUnavailable and iRC:AcceptIncomingAddonTraffic(prefix, message, distribution, sender, "layerswap")
                 and iRC.GuildMap then iRC.GuildMap:ReceiveLayerSwapMessage(message, sender, distribution) end
             return
         end

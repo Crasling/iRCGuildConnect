@@ -163,6 +163,7 @@ function Dashboard:Create()
     frame:SetClampedToScreen(true)
     setBackdrop(frame, { 0.025, 0.022, 0.018, 0.98 }, { 0.46, 0.37, 0.20, 1 })
     frame:Hide()
+    frame:HookScript("OnShow", function() iRC:CloseOtherAddonMenus() end)
     frame.attentionTimerElapsed = 0
     frame:SetScript("OnUpdate", function(self, elapsed)
         if (not self:IsShown() and not self.embedded)

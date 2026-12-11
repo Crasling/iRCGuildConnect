@@ -60,6 +60,25 @@ function addon:SendAddonTraffic(prefix, message, distribution, target)
 end
 assert(loadfile("iRC_RaceGrid.lua", "t", env))("iRC", private)
 local grid, frame = addon.RaceGrid, frames[#frames]
+
+local scheduled, hiddenChannels, channelReady = {}, {}, 0
+env.C_Timer = { After = function(delay) scheduled[#scheduled + 1] = delay end }
+function addon:GetStartupTrafficDelay() return 15 end
+env.LeaveChannelByName = function() error("chat channel leave is protected") end
+env.NUM_CHAT_WINDOWS, env.ChatFrame1 = 1, {}
+env.ChatFrame_RemoveChannel = function(chatFrame, name)
+    assert(chatFrame == env.ChatFrame1)
+    hiddenChannels[#hiddenChannels + 1] = name
+end
+addon.LayerSync = { OnChannelReady = function() channelReady = channelReady + 1 end }
+frame.OnEvent(frame, "PLAYER_LOGIN")
+frame.OnEvent(frame, "CHANNEL_UI_UPDATE")
+assert(grid:GetLayerChannelTarget() == "6" and channelReady == 1,
+    "a restored channel stays joined and can resume layer sync")
+assert(hiddenChannels[1] == "iRCCommsV1" and hiddenChannels[2] == "iRCCommsV1" and scheduled[1] == 10,
+    "login and channel restoration suppress iRC chat display and preserve delayed startup")
+env.C_Timer, env.ChatFrame_RemoveChannel, addon.LayerSync = nil, nil, nil
+
 local layer = { zoneUID = 123, serverId = 4621, instanceId = 0, mapId = 1415, number = 1,
     layerSwapId = "4621-123" }
 local function broadcast(expected)
@@ -231,3 +250,21 @@ assert(not grid:BroadcastLayerState(layer) and not grid:BroadcastLayerTransition
     "having peers but no guild never turns routine layer sharing into whispers")
 
 print("PASS: shared guild/group transports, no whisper fanout, validated channel metadata, registry delegation, and sender trust")
+
+addon.LayerDetectionUnavailable = true
+addon.Name = "iRC"
+local registeredPrefixes = {}
+env.C_ChatInfo.RegisterAddonMessagePrefix = function(prefix) registeredPrefixes[prefix] = true; return true end
+assert(loadfile("iRC_RaceGrid.lua", "t", env))("iRC", private)
+grid, frame = addon.RaceGrid, frames[#frames]
+frame.OnEvent(frame, "ADDON_LOADED", "iRC")
+assert(registeredPrefixes.iRCGridV1 and registeredPrefixes.iRCAdminV1
+    and not registeredPrefixes.iRCLayerV1 and not registeredPrefixes.LayerSwap,
+    "Forever keeps directory and admin comms without registering layer comms")
+addon.GuildMap.ReceiveLayerState = function() error("Forever must ignore layer states from older clients") end
+addon.GuildMap.ReceiveLayerSwapMessage = function() error("Forever must ignore third-party layer reports") end
+receive("LAYER_STATE", "Guild Mate", "GUILD")
+frame.OnEvent(frame, "CHAT_MSG_ADDON", "LayerSwap", "legacy report", "GUILD", "Guild Mate")
+guildKey = "test guild"
+assert(not grid:IsLayerChannelReady() and not grid:BroadcastLayerState(layer)
+    and not grid:BroadcastLayerTransition(1415) and #sent == 0, "Forever emits no layer announcements")

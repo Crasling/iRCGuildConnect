@@ -2,6 +2,15 @@
 iRC - Changelog
 ================================================================================
 
+v0.7.14 - Battlegrounds & Layer Tracking
+--------------------------------------------------------------------------------
+[ADDED] Open the in-game guide from the iRC panel or with /irc guide to learn about guild pages, officer tools, and Guild Found mail restrictions.
+[IMPROVED] Rapid roster changes in battlegrounds and arenas trigger fewer group checks and guild map updates.
+[IMPROVED] The PvE leaderboard shows raid clears in a single column.
+[IMPROVED] Guild Progress highlights the leading PvE and PvP characters and opens their challenge details from the podium.
+[FIXED] iRC reuses its chat channel when WoW restores it at login, avoiding a blocked action.
+[CHANGED] Layer estimates and sharing are disabled on Forever because the game now hides the data needed to identify layers.
+
 v0.7.13 - Guild Notes & Directory
 --------------------------------------------------------------------------------
 [CHANGED] Guild raid progress shows boss totals instead of raid team sizes

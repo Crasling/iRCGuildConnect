@@ -242,6 +242,13 @@ end
 
 -- Read races only for unresolved guild-member GUIDs. Nearby NPCs and other
 -- players do not create cache entries or trigger any communication.
+local function captureCurrentGroup()
+    if remaining == 0 or iRC:GetConnection() ~= connection then return end
+    local learned = {}
+    captureVisibleUnits(learned)
+    changed(learned)
+end
+
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
     "UNIT_NAME_UPDATE", "GROUP_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE" }) do events:RegisterEvent(event) end
@@ -249,10 +256,15 @@ events:SetScript("OnEvent", function(_, event, unit)
     local current = iRC:GetConnection()
     if current ~= connection then useConnection(current) end
     if remaining == 0 then return end
+    if event == "GROUP_ROSTER_UPDATE" then
+        if not iRC.DeferPvPRosterCheck or not iRC:DeferPvPRosterCheck("roster-races", captureCurrentGroup) then
+            captureCurrentGroup()
+        end
+        return
+    end
     local learned = {}
     if event == "PLAYER_TARGET_CHANGED" then captureUnit("target", learned)
     elseif event == "UPDATE_MOUSEOVER_UNIT" then captureUnit("mouseover", learned)
-    elseif event == "GROUP_ROSTER_UPDATE" then captureVisibleUnits(learned)
     elseif type(unit) == "string" and not iRC:IsSecretValue(unit) then captureUnit(unit, learned) end
     changed(learned)
 end)

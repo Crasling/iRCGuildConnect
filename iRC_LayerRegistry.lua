@@ -1,6 +1,6 @@
 local _, private = ...
 local iRC = private and private.iRC
-if not iRC then return end
+if not iRC or iRC.LayerDetectionUnavailable then return end
 
 -- Shared server/instance/map references receive short estimated layer names.
 -- NPC ZoneUID and spawn GUIDs are client-local and never enter these keys.

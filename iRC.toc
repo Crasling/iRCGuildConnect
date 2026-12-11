@@ -1,6 +1,6 @@
 ## Interface: 16001
-## Title: |cffff9716iRC: Guild Connect |cFF00FF00v0.7.13|r
-## Version: 0.7.13
+## Title: |cffff9716iRC: Guild Connect |cFF00FF00v0.7.14|r
+## Version: 0.7.14
 ## Notes: |cffff9716Guild connection for shared rules, verification, guild statistics, and community tools.|nConnect guilds, coordinate rules, and discover communities.|r
 ## Author: Crasling
 ## IconTexture: Interface\AddOns\iRC\Images\Logo_iRC
@@ -35,6 +35,7 @@ iRC_MemberNotes.lua
 iRC_GuildAnnouncements.lua
 iRC_Professions.lua
 iRC_Diagnostics.lua
+iRC_Guide.lua
 iRC_MainUI.lua
 iRC_MemberNotesUI.lua
 iRC_VerificationReport.lua

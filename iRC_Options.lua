@@ -1366,12 +1366,16 @@ minimapCheck, y = CreateSettingsCheckbox(generalContent, "Show minimap button", 
     end)
 _, y = CreateSectionHeader(generalContent, L.GUILD_MAP_PERSONAL_HEADER, y - 4)
 local layerPanelCheck
-layerPanelCheck, y = CreateSettingsCheckbox(generalContent, L.LAYER_PANEL_SHOW, L.LAYER_PANEL_SHOW_DESC, y,
-    function() return iRC:GetSettings().showLayerPanel == true end,
-    function(value)
-        if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
-        else iRC:GetSettings().showLayerPanel = value and true or false end
-    end)
+if iRC.LayerDetectionUnavailable then
+    _, y = CreateInfoText(generalContent, L.LAYER_PANEL_UNAVAILABLE_DESC, y, "GameFontDisableSmall")
+else
+    layerPanelCheck, y = CreateSettingsCheckbox(generalContent, L.LAYER_PANEL_SHOW, L.LAYER_PANEL_SHOW_DESC, y,
+        function() return iRC:GetSettings().showLayerPanel == true end,
+        function(value)
+            if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
+            else iRC:GetSettings().showLayerPanel = value and true or false end
+        end)
+end
 local pinSizeLabel = generalContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 pinSizeLabel:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, y)
 pinSizeLabel:SetText(L.GUILD_MAP_PIN_SIZE)
@@ -3623,7 +3627,7 @@ local function RefreshGeneralNotificationAndAdminOptions()
         end
     end
     minimapCheck:Refresh()
-    layerPanelCheck:Refresh()
+    if layerPanelCheck then layerPanelCheck:Refresh() end
     newMemberWelcomeCheck:Refresh()
     local notificationsEnabled = iRC:HasGuildPermission("notifications") and iRC:IsGuildConnectionActive()
     newMemberWelcomeCheck:SetEnabled(notificationsEnabled)
@@ -3935,6 +3939,7 @@ function iRC:ShowManagementPanel(panelKey, parent)
 end
 
 settingsFrame:SetScript("OnShow", Refresh)
+settingsFrame:HookScript("OnShow", function() iRC:CloseOtherAddonMenus() end)
 ShowTab(2)
 iRC.SettingsFrame = settingsFrame
 

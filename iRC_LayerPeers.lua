@@ -1,6 +1,6 @@
 local _, private = ...
 local iRC = private and private.iRC
-if not iRC then return end
+if not iRC or iRC.LayerDetectionUnavailable then return end
 
 -- Friend discovery is requested by a layer lookup, never by a background
 -- ticker. WoW checks the trusted friend's GUID before any caller may whisper.

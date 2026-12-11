@@ -1,6 +1,6 @@
 local _, private = ...
 local iRC = private and private.iRC
-if not iRC then return end
+if not iRC or iRC.LayerDetectionUnavailable then return end
 
 -- Layer books move only when a layer is set or another client asks for one.
 -- Relayed observations retain their original age and claim identity.

@@ -19,6 +19,9 @@ SlashCmdList.IRC = function(message)
     if command == "" or command == "main" then
         iRC.MainUI:Open(nil, true)
 
+    elseif command == "guide" then
+        iRC.Guide:Open()
+
     -- Keep familiar aliases so players do not need to remember whether the
     -- Blizzard panel calls them options or settings.
     elseif command == "options" or command == "settings" then

@@ -73,6 +73,7 @@ local function scenario(mode)
             return 0
         end }
         assert(loadfile("iRC_Core.lua", "t", env))("iRC", private)
+        addon.LayerDetectionUnavailable = false -- Simulate clients with readable layer identifiers for protocol tests.
         function addon:GetPlayerName() return name end
         function addon:GetGuildDirectoryScope() return state.ruleset end
         function addon:GetGuildKey() return guild end

@@ -202,6 +202,34 @@ function iRC:GetItemInfo(itemID)
     if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(itemID) end
 end
 
+local pvpRosterChecks, pvpRosterCheckScheduled = {}, false
+
+-- One fixed window combines all roster handlers without waiting for the raid to stop changing.
+function iRC:DeferPvPRosterCheck(key, callback)
+    local ok, inside, instanceType = pcall(IsInInstance)
+    if not ok or self:HasSecretValues(inside, instanceType) or inside ~= true
+        or (instanceType ~= "pvp" and instanceType ~= "arena") or not (C_Timer and C_Timer.After) then
+        pvpRosterChecks[key] = nil
+        return false
+    end
+    pvpRosterChecks[key] = callback
+    if not pvpRosterCheckScheduled then
+        pvpRosterCheckScheduled = true
+        C_Timer.After(2, function()
+            local checks = pvpRosterChecks
+            pvpRosterChecks, pvpRosterCheckScheduled = {}, false
+            for _, check in pairs(checks) do
+                local success, err = pcall(check)
+                if not success then
+                    if geterrorhandler then geterrorhandler()(err)
+                    else iRC:DebugMsg(tostring(err), 1) end
+                end
+            end
+        end)
+    end
+    return true
+end
+
 local lowTrafficPending, lowTrafficPendingCount, lowTrafficOrder = {}, 0, 0
 local LOW_TRAFFIC_QUEUE_LIMIT = 32
 local lowTrafficWake, lowTrafficRunning, lowTrafficExecutingKey, lowTrafficExecutingSafe
@@ -1319,9 +1347,25 @@ function iRC:CloseWindowsExcept(keptFrame)
         self.SettingsFrame,
         self.MainUI and self.MainUI.frame,
         self.ConnectionDashboard and self.ConnectionDashboard.frame,
+        self.Guide and self.Guide.frame,
     }
-    for _, window in ipairs(windows) do
+    for _, window in pairs(windows) do
         if window and window ~= keptFrame and window.IsShown and window:IsShown() then window:Hide() end
+    end
+end
+
+function iRC:CloseOtherAddonMenus()
+    local iWR = _G.iWR
+    local windows = {
+        _G.iNIFSettingsFrame, _G.iNIFRollTracker,
+        _G.iSTSettingsFrame, _G.iSTQuickMacroFrame,
+        iWR and iWR.SettingsFrame, _G.iWRDatabaseFrame,
+    }
+    for _, window in pairs(windows) do
+        if window:IsShown() then window:Hide() end
+    end
+    if iWR and iWR.HideNoteEditorForAddonMenu then
+        iWR:HideNoteEditorForAddonMenu()
     end
 end
 
@@ -1486,6 +1530,9 @@ function iRC:IsForeverClient()
     local toc = tonumber(self.GameTocVersion) or 0
     return toc >= 16000 and toc < 20000
 end
+
+-- Forever's 1.60.1 hotfix obfuscates the realm field in NPC GUIDs.
+iRC.LayerDetectionUnavailable = iRC:IsForeverClient()
 
 function iRC:SupportsTBCPlayableRaces()
     return self:IsForeverClient() or (tonumber(self.GameTocVersion) or 0) >= 20000

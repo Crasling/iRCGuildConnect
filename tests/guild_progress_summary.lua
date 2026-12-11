@@ -5,6 +5,7 @@ local scope = "test-pve"
 function CreateFrame()
     return { RegisterEvent = function() end, SetScript = function() end }
 end
+function time() return 1800000000 end
 function addon:GetConnection() return connection end
 function addon:GetGuildDirectoryScope() return scope end
 function addon:NormalizeName(name) return tostring(name or ""):lower() end
@@ -40,14 +41,17 @@ assert(summary(5).PVE.raids[3].state == "YELLOW", "five of ten is a yellow clear
 assert(summary(10).PVE.raids[3].state == "CLEARED", "ten of ten is a full clear")
 assert(summary(10).PVE.raids[2].state == "YELLOW", "ten of twenty is a yellow clear")
 assert(summary(20).PVE.raids[1].state == "YELLOW", "twenty of forty is a yellow clear")
+assert(summary(20).PVE.raids[3].count == 10, "only ten characters reported clearing this raid")
 roster[#roster + 1] = { name = "Alt One" }
-reports[addon:NormalizeName("Alt One")] = reports[addon:NormalizeName("Member One")]
-assert(progress:GetGuildSummary(roster).PVE.raids[3].count == 20,
+local mainReport = reports[addon:NormalizeName("Member One")]
+local altReport = { PVE = mainReport.PVE, PVP = mainReport.PVP, pvpRank = mainReport.pvpRank }
+reports[addon:NormalizeName("Alt One")] = altReport
+assert(progress:GetGuildSummary(roster).PVE.raids[3].count == 10,
     "a linked alt cannot add another player to a raid count")
 local pvp = progress:GetGuildSummary(roster).PVP
 assert(pvp.highestRank == 3 and pvp.score == 6 and pvp.rankedMembers == 3,
     "guild score sums each distinct player's highest lifetime PvP rank")
-reports[addon:NormalizeName("Alt One")].pvpRank = 7
+altReport.pvpRank = 7
 pvp = progress:GetGuildSummary(roster).PVP
 assert(pvp.highestRank == 7 and pvp.score == 12,
     "linked alts contribute only their highest rank")

@@ -451,7 +451,7 @@ local function guildDirectoryRowColumns(width, sortKey)
     local right = width - 44
     local updated = width >= 630 and { left = right - 76, width = 76 } or nil
     if updated then right = updated.left - 12 end
-    local statCount, statStep = sortKey == "PVE" and 2 or 3, sortKey == "PVE" and 70 or 54
+    local statCount, statStep = sortKey == "PVE" and 1 or 3, sortKey == "PVE" and 70 or 54
     local firstStat = right - statCount * statStep
     local tagRight = firstStat - 12
     return { width = width, nameLeft = 46, nameWidth = math.max(60, tagRight - 112 - 12 - 46),
@@ -1196,6 +1196,7 @@ function UI:Create()
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     createBackdrop(frame, { 0.025, 0.022, 0.018, 0.98 }, { 0.42, 0.35, 0.19, 1 })
     frame:Hide()
+    frame:HookScript("OnShow", function() iRC:CloseOtherAddonMenus() end)
     tinsert(UISpecialFrames, frame:GetName())
     self.frame = frame
 
@@ -2720,14 +2721,17 @@ function UI:Create()
     frame.title:SetTextColor(unpack(COLORS.gold))
     frame.player = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.player:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 16, 8)
-    frame.player:SetWidth(500)
+    frame.player:SetWidth(440)
     frame.player:SetJustifyH("LEFT")
+    frame.guideButton = makeIRCActionButton(header, 74, 26, iRC:Text("GUIDE_BUTTON"))
+    frame.guideButton:SetPoint("RIGHT", header, "RIGHT", -19, 0)
+    frame.guideButton:SetScript("OnClick", function() iRC.Guide:Open(frame.category) end)
     frame.connectionStatus = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    frame.connectionStatus:SetPoint("TOPRIGHT", header, "TOPRIGHT", -34, -8)
+    frame.connectionStatus:SetPoint("TOPRIGHT", header, "TOPRIGHT", -105, -8)
     frame.connectionStatus:SetJustifyH("RIGHT")
     frame.connectionGuild = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    frame.connectionGuild:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -34, 8)
-    frame.connectionGuild:SetWidth(330)
+    frame.connectionGuild:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -105, 8)
+    frame.connectionGuild:SetWidth(310)
     frame.connectionGuild:SetJustifyH("RIGHT")
     local sidebar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -73)
@@ -5401,12 +5405,16 @@ local function ensurePersonalSettings(frame)
         end)
 
     local mapCard = makeCard(mapSection, iRC:Text("PERSONAL_MAP_HEADER"))
-    makeToggle(mapCard, iRC:Text("LAYER_PANEL_SHOW"), iRC:Text("PERSONAL_LAYER_PANEL_DESC"),
-        function() return iRC:GetSettings().showLayerPanel == true end,
-        function(value)
-            if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
-            else iRC:GetSettings().showLayerPanel = value and true or false end
-        end)
+    if iRC.LayerDetectionUnavailable then
+        makeRow(mapCard, iRC:Text("LAYER_PANEL_UNAVAILABLE"), iRC:Text("LAYER_PANEL_UNAVAILABLE_DESC"))
+    else
+        makeToggle(mapCard, iRC:Text("LAYER_PANEL_SHOW"), iRC:Text("PERSONAL_LAYER_PANEL_DESC"),
+            function() return iRC:GetSettings().showLayerPanel == true end,
+            function(value)
+                if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
+                else iRC:GetSettings().showLayerPanel = value and true or false end
+            end)
+    end
     local pinSlider, pinValue = makeSliderRow(mapCard, iRC:Text("GUILD_MAP_PIN_SIZE"),
         iRC:Text("PERSONAL_MAP_PIN_DESC"), 5, 15, 1, "5", "15")
     pinSlider:SetScript("OnValueChanged", function(_, value)
@@ -5959,64 +5967,236 @@ end
 
 -- Character progress from the Legacy challenge categories -----------------
 
+local PROGRESS_ROW_SPACING = 45
+local PROGRESS_PODIUM_HEIGHT = 178
+local PROGRESS_PLACES = {
+    { anchor = "BOTTOM", height = 166, color = { 0.96, 0.74, 0.33, 1 } },
+    { anchor = "BOTTOMLEFT", height = 147, color = { 0.72, 0.82, 0.91, 1 } },
+    { anchor = "BOTTOMRIGHT", height = 147, color = { 0.81, 0.56, 0.38, 1 } },
+}
+
+local function setProgressIcon(texture, class, achievementIcon)
+    local coords = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+    if achievementIcon then
+        texture:SetTexture(achievementIcon)
+        texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+    elseif coords then
+        texture:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
+        texture:SetTexCoord(unpack(coords))
+    else
+        texture:SetTexture(CLASS_ICONS[class] or NO_DATA_ICON)
+        texture:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+    end
+end
+
+local function setProgressEntryHandlers(button, frame)
+    button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    button:SetScript("OnClick", function(self)
+        if self.entry and self.entry.kind == "member" then
+            if GameTooltip then GameTooltip:Hide() end
+            frame.progressSelectedName = self.entry.name
+            frame.scroll:SetVerticalScroll(0)
+            UI:Refresh()
+        end
+    end)
+    button:SetScript("OnEnter", function(self)
+        local entry = self.entry
+        if not GameTooltip or not entry then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(entry.label)
+        GameTooltip:AddLine(entry.detail or entry.status, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+end
+
+local function makeProgressPlace(podium, frame, rank, place)
+    local card = CreateFrame("Button", nil, podium, "BackdropTemplate")
+    card:SetHeight(place.height)
+    createBackdrop(card, { 0.055, 0.063, 0.078, 0.98 }, place.color)
+    setProgressEntryHandlers(card, frame)
+
+    local crest = card:CreateTexture(nil, "BACKGROUND")
+    crest:SetPoint("TOPLEFT", 5, -4)
+    crest:SetPoint("TOPRIGHT", -5, -4)
+    crest:SetHeight(3)
+    crest:SetColorTexture(unpack(place.color))
+
+    local number = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    number:SetPoint("TOPLEFT", 13, -12)
+    number:SetText(rank)
+    number:SetTextColor(unpack(place.color))
+
+    card.icon = card:CreateTexture(nil, "ARTWORK")
+    local iconSize = rank == 1 and 61 or 50
+    card.icon:SetSize(iconSize, iconSize)
+    card.icon:SetPoint("CENTER", card, "CENTER", 0, 15)
+
+    local base = card:CreateTexture(nil, "BORDER")
+    base:SetPoint("BOTTOMLEFT", 4, 4)
+    base:SetPoint("BOTTOMRIGHT", -4, 4)
+    base:SetHeight(49)
+    base:SetColorTexture(0.035, 0.038, 0.049, 0.97)
+
+    card.name = card:CreateFontString(nil, "OVERLAY", rank == 1 and "GameFontNormalLarge" or "GameFontHighlight")
+    card.name:SetPoint("BOTTOMLEFT", 10, 28)
+    card.name:SetPoint("BOTTOMRIGHT", -10, 28)
+    card.name:SetJustifyH("CENTER")
+    card.name:SetWordWrap(false)
+    card.status = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    card.status:SetPoint("BOTTOMLEFT", 10, 10)
+    card.status:SetPoint("BOTTOMRIGHT", -10, 10)
+    card.status:SetJustifyH("CENTER")
+    card.status:SetWordWrap(false)
+    card.status:SetTextColor(unpack(place.color))
+    return card
+end
+
+local function progressModelUnits()
+    local units = {}
+    local function remember(unit)
+        if UnitIsVisible then
+            local ok, visible = pcall(UnitIsVisible, unit)
+            if not ok or iRC:IsSecretValue(visible) or not visible then return end
+        end
+        local ok, value = pcall(UnitName, unit)
+        local name = ok and iRC:NormalizeName(value) or ""
+        if name ~= "" then units[name] = unit end
+    end
+    local inRaid = IsInRaid and IsInRaid()
+    if not iRC:IsSecretValue(inRaid) then
+        local ok, count = pcall(inRaid and GetNumGroupMembers or GetNumSubgroupMembers)
+        if ok and not iRC:IsSecretValue(count) and type(count) == "number" then
+            local prefix = inRaid and "raid" or "party"
+            for index = 1, count do remember(prefix .. index) end
+        end
+    end
+    remember("player")
+    return units
+end
+
+local function setProgressModel(card, unit)
+    if unit and not card.model and not card.modelUnavailable then
+        local ok, model = pcall(CreateFrame, "PlayerModel", nil, card)
+        if ok and model and model.SetUnit then
+            model:SetPoint("TOPLEFT", 16, -14)
+            model:SetPoint("BOTTOMRIGHT", -16, 51)
+            model:EnableMouse(false)
+            -- The podium can still be hidden while returning from character details.
+            if model.SetKeepModelOnHide then pcall(model.SetKeepModelOnHide, model, true) end
+            if model.SetPortraitZoom then pcall(model.SetPortraitZoom, model, 0.55) end
+            card.model = model
+        else
+            if ok and model then model:Hide() end
+            card.modelUnavailable = true
+        end
+    end
+    if card.model and (card.modelUnit ~= unit or card.modelName ~= card.entry.key) then
+        local ok, result = false, false
+        if unit then ok, result = pcall(card.model.SetUnit, card.model, unit) end
+        card.modelUnit = ok and result ~= false and unit or nil
+        card.modelName = card.entry.key
+    end
+    if card.model then card.model:SetShown(card.modelUnit ~= nil) end
+    card.icon:SetShown(card.modelUnit == nil)
+end
+
+local function updateProgressPodium(frame, entries, selected)
+    local count = 0
+    if not selected then
+        for rank = 1, math.min(#PROGRESS_PLACES, #entries) do
+            local entry = entries[rank]
+            if entry.earnedCount == 0 and (entry.pvpRank or 0) == 0 then break end
+            count = rank
+        end
+    end
+    if count == 0 then
+        if frame.progressPodium then frame.progressPodium:Hide() end
+        return 0
+    end
+    local podium = frame.progressPodium
+    if not podium then
+        podium = CreateFrame("Frame", nil, frame.scrollContent)
+        podium:SetPoint("TOPLEFT", 0, 0)
+        podium:SetPoint("TOPRIGHT", 0, 0)
+        podium:SetHeight(PROGRESS_PODIUM_HEIGHT)
+        podium.cards = {}
+        frame.progressPodium = podium
+    end
+    local units = progressModelUnits()
+    local width = frame.scrollContent:GetWidth()
+    local sideWidth = math.floor((width - 22) * 0.30)
+    for rank, place in ipairs(PROGRESS_PLACES) do
+        local card = podium.cards[rank]
+        if rank <= count then
+            if not card then
+                card = makeProgressPlace(podium, frame, rank, place)
+                podium.cards[rank] = card
+            end
+            local entry = entries[rank]
+            card.entry = entry
+            card:SetWidth(rank == 1 and math.min(width - 2 * sideWidth - 22, 240) or sideWidth)
+            card:ClearAllPoints()
+            card:SetPoint(place.anchor, podium, place.anchor, 0, 0)
+            card.name:SetText(entry.label)
+            card.status:SetText(entry.status)
+            setProgressIcon(card.icon, entry.class)
+            setProgressModel(card, units[entry.key])
+            card:Show()
+        elseif card then
+            card:Hide()
+        end
+    end
+    podium:Show()
+    return PROGRESS_PODIUM_HEIGHT + 12
+end
+
 function UI:RenderProgressRows()
     local frame = self.frame
     if not frame or frame.category ~= "Progress" then return end
     local entries = frame.progressEntries or {}
-    local spacing = 41
-    local first = math.floor((frame.scroll:GetVerticalScroll() or 0) / spacing) + 1
-    local height = frame.scroll:GetHeight() or 480
-    local visible = math.max(0, math.min(#entries - first + 1, math.ceil(height / spacing) + 1))
+    local offset = frame.progressRowsTop or 0
+    local scroll = frame.scroll:GetVerticalScroll() or 0
+    local first = math.floor(math.max(0, scroll - offset) / PROGRESS_ROW_SPACING) + 1
+    local height = frame.scroll:GetHeight() - math.max(0, offset - scroll)
+    local visible = height > 0 and math.max(0, math.min(#entries - first + 1,
+        math.ceil(height / PROGRESS_ROW_SPACING) + 1)) or 0
     for slot = 1, visible do
         local index = first + slot - 1
         local entry = entries[index]
         local row = frame.progressRows[slot]
         if not row then
             row = CreateFrame("Button", nil, frame.scrollContent, "BackdropTemplate")
-            createBackdrop(row, { 0.06, 0.05, 0.035, 0.65 }, { 0.24, 0.20, 0.15, 0.75 })
+            createBackdrop(row, { 0.045, 0.048, 0.06, 0.75 }, { 0.22, 0.25, 0.29, 0.85 })
+            row.icon = row:CreateTexture(nil, "ARTWORK")
+            row.icon:SetSize(25, 25)
+            row.icon:SetPoint("LEFT", 11, 0)
             row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            row.name:SetPoint("LEFT", 12, 0)
-            row.name:SetPoint("RIGHT", row, "CENTER", 115, 0)
+            row.name:SetPoint("LEFT", row.icon, "RIGHT", 10, 0)
+            row.name:SetPoint("RIGHT", row, "RIGHT", -174, 0)
             row.name:SetJustifyH("LEFT")
             row.name:SetWordWrap(false)
             row.status = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             row.status:SetPoint("RIGHT", -12, 0)
-            row.status:SetWidth(200)
+            row.status:SetWidth(154)
             row.status:SetJustifyH("RIGHT")
-            row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-            row:SetScript("OnClick", function(self)
-                if self.entry and self.entry.kind == "member" then
-                    frame.progressSelectedName = self.entry.name
-                    frame.scroll:SetVerticalScroll(0)
-                    UI:Refresh()
-                end
-            end)
-            row:SetScript("OnEnter", function(self)
-                if not GameTooltip or not self.entry then return end
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(self.entry.name or "Progress")
-                if self.entry.kind == "member" then
-                    GameTooltip:AddLine(self.entry.detail or "Choose a member to see their challenges.", 1, 1, 1, true)
-                else
-                    GameTooltip:AddLine("Legacy challenge earned on this character: "
-                        .. (self.entry.earned and "Yes" or "No"), 1, 1, 1, true)
-                end
-                GameTooltip:Show()
-            end)
-            row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            row.status:SetWordWrap(false)
+            setProgressEntryHandlers(row, frame)
             frame.progressRows[slot] = row
         end
         row.entry = entry
-        row:SetHeight(36)
+        row:SetHeight(40)
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", frame.scrollContent, "TOPLEFT", 0, -((index - 1) * spacing))
-        row:SetPoint("TOPRIGHT", frame.scrollContent, "TOPRIGHT", 0, -((index - 1) * spacing))
-        row:SetBackdropColor(0.06, 0.05, 0.035, index % 2 == 0 and 0.65 or 0.38)
-        row.name:SetText(entry.name)
-        row.name:SetTextColor(unpack(entry.earned and COLORS.green or COLORS.parchment))
+        local top = offset + (index - 1) * PROGRESS_ROW_SPACING
+        row:SetPoint("TOPLEFT", frame.scrollContent, "TOPLEFT", 0, -top)
+        row:SetPoint("TOPRIGHT", frame.scrollContent, "TOPRIGHT", 0, -top)
+        row:SetBackdropColor(0.045, 0.048, 0.06, index % 2 == 0 and 0.85 or 0.55)
+        setProgressIcon(row.icon, entry.class, entry.icon)
+        local classColor = RAID_CLASS_COLORS and RAID_CLASS_COLORS[entry.class] or FALLBACK_CLASS_COLORS[entry.class]
+        row.name:SetText(classColor and memberColoredText(entry.label, classColor) or entry.label)
+        row.name:SetTextColor(0.94, 0.93, 0.90)
         row.status:SetText(entry.status or "")
         row.status:SetTextColor(unpack(entry.earned and COLORS.green or COLORS.muted))
-        row:SetEnabled(entry.kind == "member")
         row:Show()
     end
     for slot = visible + 1, #frame.progressRows do frame.progressRows[slot]:Hide() end
@@ -6027,7 +6207,9 @@ local function updateProgress(frame)
     local categoryName = bucket == "PVP" and "PvP" or "PvE"
     local entries = {}
     local selected = frame.progressSelectedName
-    local reports = iRC.Progress and iRC.Progress:GetReports() or {}
+    local progress = iRC.Progress
+    local reports = progress and progress:GetReports() or {}
+    local faction = bucket == "PVP" and UnitFactionGroup("player")
     for _, row in ipairs(frame.memberRows or {}) do row:Hide() end
     for _, row in ipairs(frame.guildLogRows or {}) do row:Hide() end
     for _, card in ipairs(frame.raceCards or {}) do card:Hide() end
@@ -6035,60 +6217,69 @@ local function updateProgress(frame)
     if selected then
         local report = reports[iRC:NormalizeName(selected)]
         local challenges = report and report[bucket]
+        local earnedCount = 0
         for _, challenge in ipairs(challenges or {}) do
-            local _, name = GetAchievementInfo and GetAchievementInfo(challenge.id)
+            local ok, _, name, _, _, _, _, _, _, _, icon = pcall(GetAchievementInfo, challenge.id)
+            if not ok or iRC:IsSecretValue(name) then name = nil end
+            if not ok or iRC:IsSecretValue(icon) then icon = nil end
+            local earned = challenge.earned == true
+            if earned then earnedCount = earnedCount + 1 end
             entries[#entries + 1] = {
-                kind = "challenge", name = name or ("Challenge #" .. challenge.id),
-                earned = challenge.earned,
-                status = challenge.earned and "Earned here" or "Not earned here",
+                kind = "challenge", label = name or iRC:Text("PROGRESS_UNKNOWN_CHALLENGE", challenge.id),
+                icon = icon, earned = earned,
+                status = iRC:Text(earned and "PROGRESS_EARNED_HERE" or "PROGRESS_NOT_EARNED_HERE"),
             }
         end
         table.sort(entries, function(a, b)
             if a.earned ~= b.earned then return a.earned end
-            return a.name < b.name
+            return a.label < b.label
         end)
-        frame.contentTitle:SetText(iRC:FormatPlayerName(selected) .. "  -  " .. categoryName)
+        frame.contentTitle:SetText(iRC:Text("PROGRESS_TITLE", iRC:FormatPlayerName(selected), categoryName))
         local rankTitle = bucket == "PVP" and report and report.pvpRank ~= nil
-            and (iRC.Progress:GetPVPRankTitle(report.pvpRank, UnitFactionGroup("player")) or "No title")
-        frame.contentSubtitle:SetText(rankTitle
-            and ("Highest PvP title: " .. rankTitle .. ". Select a challenge to see this character's credit.")
-            or (#entries > 0
-                and "Legacy challenges earned on this character. Account-wide credit from alts is excluded."
-                or "No character progress report has been received for this category."))
+            and (progress:GetPVPRankTitle(report.pvpRank, faction) or iRC:Text("PROGRESS_NO_TITLE"))
+        local subtitle = #entries > 0 and iRC:Text("PROGRESS_EARNED_COUNT", earnedCount, #entries)
+            or iRC:Text("PROGRESS_NO_CHALLENGE_REPORT")
+        frame.contentSubtitle:SetText(rankTitle and (rankTitle .. "  ·  " .. subtitle) or subtitle)
     else
-        local catalog = iRC.Progress and iRC.Progress:ReadLocal() or {}
-        if GetNumGuildMembers and GetGuildRosterInfo then
-            for index = 1, GetNumGuildMembers(true) do
-                local name = GetGuildRosterInfo(index)
-                if type(name) == "string" and name ~= "" then
-                    local report = reports[iRC:NormalizeName(name)]
-                    local challenges = report and report[bucket]
-                    local earned = 0
-                    for _, challenge in ipairs(challenges or {}) do
-                        if challenge.earned then earned = earned + 1 end
-                    end
-                    local rank = bucket == "PVP" and report and report.pvpRank or nil
-                    local known = challenges and #challenges > 0 or rank ~= nil
-                    local rankTitle = rank and iRC.Progress:GetPVPRankTitle(rank, UnitFactionGroup("player"))
-                    entries[#entries + 1] = {
-                        kind = "member", name = name, earned = earned > 0,
-                        status = rank ~= nil and (rankTitle or "No title")
-                            or known and (earned .. "/" .. #challenges .. " earned") or "No report",
-                        detail = known and (earned .. " of " .. #(challenges or {}) .. " " .. categoryName
-                            .. " Legacy challenges earned on this character.")
-                            or "This character has not reported Legacy progress to iRC.",
-                    }
+        local seen, reported = {}, 0
+        for _, member in ipairs(iRC:GetGuildRosterSnapshot()) do
+            local key = iRC:NormalizeName(member.name)
+            if key ~= "" and not seen[key] then
+                seen[key] = true
+                local report = reports[key]
+                local challenges = report and report[bucket] or {}
+                local earnedCount = 0
+                for _, challenge in ipairs(challenges) do
+                    if challenge.earned then earnedCount = earnedCount + 1 end
                 end
+                local rank = bucket == "PVP" and report and report.pvpRank or nil
+                local known = #challenges > 0 or rank ~= nil
+                if known then reported = reported + 1 end
+                local rankTitle = rank and progress:GetPVPRankTitle(rank, faction)
+                local challengeCount = #challenges > 0 and iRC:Text("PROGRESS_EARNED_COUNT", earnedCount, #challenges)
+                local class = not iRC:IsSecretValue(member.classFile) and member.classFile or nil
+                entries[#entries + 1] = {
+                    kind = "member", name = member.name, key = key, label = iRC:FormatPlayerName(member.name),
+                    class = class, earned = earnedCount > 0 or (rank or 0) > 0,
+                    earnedCount = earnedCount, pvpRank = rank, known = known,
+                    status = rankTitle or challengeCount or iRC:Text(known and "PROGRESS_NO_TITLE" or "PROGRESS_NO_REPORT"),
+                    detail = challengeCount or iRC:Text("PROGRESS_NO_CHALLENGE_REPORT"),
+                }
             end
         end
-        table.sort(entries, function(a, b) return a.name < b.name end)
-        frame.contentTitle:SetText("Guild Progress  -  " .. categoryName)
-        frame.contentSubtitle:SetText(#(catalog[bucket] or {}) > 0
-            and "Select a character to see which Legacy challenges they earned. No report means unknown."
-            or "Legacy challenge data is not available yet on this client.")
+        table.sort(entries, function(a, b)
+            if a.known ~= b.known then return a.known end
+            if (a.pvpRank or 0) ~= (b.pvpRank or 0) then return (a.pvpRank or 0) > (b.pvpRank or 0) end
+            if a.earnedCount ~= b.earnedCount then return a.earnedCount > b.earnedCount end
+            return a.key < b.key
+        end)
+        frame.contentTitle:SetText(iRC:Text("PROGRESS_TITLE", iRC:Text("PROGRESS_GUILD"), categoryName))
+        frame.contentSubtitle:SetText(reported > 0 and iRC:Text("PROGRESS_REPORT_COUNT", reported, #entries)
+            or iRC:Text("PROGRESS_WAITING_FOR_REPORTS"))
     end
     frame.progressEntries = entries
-    frame.scrollContent:SetHeight(math.max(1, #entries * 41))
+    frame.progressRowsTop = updateProgressPodium(frame, entries, selected)
+    frame.scrollContent:SetHeight(math.max(1, frame.progressRowsTop + #entries * PROGRESS_ROW_SPACING))
     frame.scroll:SetVerticalScroll(math.min(frame.scroll:GetVerticalScroll() or 0,
         math.max(0, frame.scrollContent:GetHeight() - frame.scroll:GetHeight())))
     UI:RenderProgressRows()
@@ -7814,8 +8005,7 @@ end
 
 local function guildDirectoryStatLabels(sortKey)
     if sortKey == "PVE" then
-        return { { "Cleared", "Green: full clear. Yellow: at least half the required team." },
-            { "Raids", "Tracked raids" } }
+        return { { "Cleared", "Green: full clear. Yellow: at least half the required team." } }
     elseif sortKey == "PVP" then
         return { { "Rank", "Highest PvP title reached" }, { "Score", "Sum of members' highest PvP ranks" },
             { "Legacy", "PvP Legacy challenges earned" } }
@@ -7828,7 +8018,7 @@ end
 local function guildDirectoryStatValues(group, sortKey)
     if sortKey == "PVE" then
         local progress = group.progress and group.progress.PVE
-        return { progress and progress.completed, progress and progress.total }
+        return { progress and progress.completed }
     elseif sortKey == "PVP" then
         local progress = group.progress and group.progress.PVP
         return { progress and progress.highestRank, progress and progress.score, progress and progress.completed }
@@ -8405,6 +8595,7 @@ function UI:Refresh()
     end
     frame.progressBack:SetShown(frame.category == "Progress" and frame.progressSelectedName ~= nil)
     if frame.category ~= "Progress" then
+        if frame.progressPodium then frame.progressPodium:Hide() end
         for _, row in ipairs(frame.progressRows or {}) do row:Hide() end
     end
     if frame.category ~= "Guild Members" then frame.memberProfessionSearch.suggestions:Hide() end

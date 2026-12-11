@@ -996,6 +996,10 @@ end
 
 -- Event-driven refresh ------------------------------------------------------
 
+local function checkGroup()
+    Enforcement:CheckGroup()
+end
+
 function Enforcement:Refresh()
     if iRC.RaceLockedSync then iRC.RaceLockedSync:RefreshMoneyMonitoring() end
     installLanguageHooks()
@@ -1139,10 +1143,11 @@ frame:SetScript("OnEvent", function(_, event, unit, targetAccepted)
         Enforcement:Refresh()
     elseif event == "GROUP_ROSTER_UPDATE" then
         if getCurrentGroupSize() < 1 then clearGroupSafety() end
-        if C_Timer and C_Timer.After then C_Timer.After(0, function() Enforcement:CheckGroup() end) else Enforcement:CheckGroup() end
+        if iRC.DeferPvPRosterCheck and iRC:DeferPvPRosterCheck("group-rules", checkGroup) then return end
+        if C_Timer and C_Timer.After then C_Timer.After(0, checkGroup) else checkGroup() end
     elseif event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ALIVE" or event == "PLAYER_CONTROL_GAINED" then
         reportPendingGroupViolation()
-        Enforcement:CheckGroup()
+        if not iRC.DeferPvPRosterCheck or not iRC:DeferPvPRosterCheck("group-rules", checkGroup) then checkGroup() end
     else
         Enforcement:Refresh()
     end

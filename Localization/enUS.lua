@@ -49,6 +49,55 @@ iRC.L = {
     MAIN_WINDOW_RESET_DONE = "Main window position reset.",
     PANEL_CANNOT_USE_IN_COMBAT = "Cannot be used in combat.",
 
+    -- In-game guide
+    GUIDE_BUTTON = "Guide",
+    GUIDE_TITLE = "iRC Guide",
+    GUIDE_TOPICS = {
+        { key = "start", title = "Getting Started", sections = {
+            { "Open iRC", "Left-click the minimap button or type /irc to open the main panel. Right-click for settings. You can reopen this guide from the panel header or by typing /irc guide." },
+            { "Connect your guild", "The Guild Master enables iRC for the guild in Settings under Connection & Rules. Guild members can then receive shared rules and guild information. Ask an officer which rules your guild uses." },
+            { "Where to look first", "Use Guild Overview for a summary of your guild, Guild Rules for its requirements, and Guild Members to find people, professions, and recipes." },
+        } },
+        { key = "directory", title = "Guild Directory", sections = {
+            { "Find guilds", "Open Guilds under the server heading. Search for a guild and click its row to see its description, published rules, roster breakdown, and invite contacts where available." },
+            { "Compare progress", "Use PvE Progress or PvP Progress to compare shared achievements. The directory uses the latest reports it has received, so an older or empty report can leave fields blank." },
+        } },
+        { key = "rules", title = "Guild Overview & Rules", sections = {
+            { "Guild Overview", "Check your guild's activity and roster breakdown. Use Guild Rules for the requirements that apply to your characters." },
+            { "Guild Rules", "Review the active rules for race, class, grouping, and progression. The Guild Master controls the rules. Some guilds use iRC for information and roster tools with no progression restrictions." },
+        } },
+        { key = "members", title = "Members & Professions", sections = {
+            { "Find a member", "Open Guild Members to search names and linked alts. Use the Online or Offline filters and the Sort menu to find members by level, class, guild rank, or last online." },
+            { "Find a crafter", "Search for a profession or recipe in the same list. Click a member to see their reported skills and recipes. Skill ranks and recipes depend on what iRC has received from that character." },
+        } },
+        { key = "progress", title = "Progress & Guild Log", sections = {
+            { "Progress", "Open the PvE or PvP tab to see your guild's progress. Click a character on the podium to inspect their reported challenges and achievements." },
+            { "Guild Log", "Search by character, event, or change to review recorded roster activity. The newest changes appear first." },
+        } },
+        { key = "economy", title = "Guild Found & Mail", sections = {
+            { "When Guild Found applies", "Guild Found is an optional progression rule. Check Guild Rules to see whether it applies to your character. Some guilds apply it only at level 60." },
+            { "Why a parcel can be blocked", "Player mail with an attachment or money can be blocked if the sender is outside your verified guild economy. Recipes count as attachments. Text-only player mail can still be read." },
+            { "What to check", "Give an officer the sender's full character name and the exact message from iRC. Ask them to check that character in Guild Verification. If your guild has approved trade exceptions, use Show exceptions in Guild Rules to see what is allowed. Incoming mail still requires an eligible sender." },
+        } },
+        { key = "verification", title = "Guild Verification", sections = {
+            { "Check a member's status", "Officers with access can open Guild Verification under Management. Use Refresh verification, then search for the full character name. The view separates recent iRC presence from the current rule result." },
+            { "Review an issue", "Use Needs attention and open the member's report to see what was flagged. Check the relevant incident and the member's explanation before changing their status." },
+        } },
+        { key = "memberTools", title = "Member Management", sections = {
+            { "Manage the roster", "Open Member Management to review inactive members, change ranks, or remove members, depending on your guild permissions. Review the selected characters before confirming a bulk action." },
+            { "Member Notes", "Members with the required permission can record and review notes in Member Management. The Guild Master controls which ranks can view or edit them." },
+        } },
+        { key = "officerTools", title = "Officer Tools", sections = {
+            { "Permissions", "The Guild Master uses Permissions to grant particular management tools to guild ranks. A member can only use the pages their rank or individual permissions allow." },
+            { "Recruitment & Guild Homepage", "Use Recruitment to manage recruiting and Guild Homepage to edit the description, icon, and invite contacts that others can see in the Guilds directory." },
+            { "Guild Notifications", "Choose which guild events to announce and where to send them. A notification tied to a rule applies only while that rule is active." },
+        } },
+        { key = "personal", title = "Personal Settings", sections = {
+            { "Customize your window", "Choose an opening page, adjust the window scale, or reorder pages with Edit menu. Type /irc guide whenever you want to open this guide directly." },
+            { "Characters, chat, and map", "Choose your main from your registered guild characters. The Chat and Map & Layers tabs control your own display preferences, including guild map markers when your guild uses them." },
+        } },
+    },
+
     -- Personal Settings
     PERSONAL_SETTINGS_TITLE = "Personal Settings",
     PERSONAL_SETTINGS_DESC = "Set up your window, chat, map, and characters.",
@@ -57,7 +106,7 @@ iRC.L = {
     PERSONAL_CHAT_TAB = "Chat",
     PERSONAL_CHAT_DESC = "Choose which iRC icons and character labels appear in chat.",
     PERSONAL_MAP_TAB = "Map & Layers",
-    PERSONAL_MAP_DESC = "Adjust guild map markers and the floating layer panel.",
+    PERSONAL_MAP_DESC = "Adjust guild map markers.",
     PERSONAL_CHARACTERS_TAB = "Characters",
     PERSONAL_CHARACTERS_DESC = "Your main character and optional character speech.",
     PERSONAL_WINDOW_HEADER = "Window Preferences",
@@ -389,6 +438,17 @@ iRC.L = {
     GUILD_DIRECTORY_LESS = "Show less",
     GUILD_DIRECTORY_SORT_PVE = "PvE progress",
     GUILD_DIRECTORY_SORT_PVP = "PvP progress",
+    PROGRESS_TITLE = "%s  ·  %s",
+    PROGRESS_GUILD = "Guild Progress",
+    PROGRESS_EARNED_COUNT = "%d/%d earned",
+    PROGRESS_EARNED_HERE = "Earned on this character",
+    PROGRESS_NOT_EARNED_HERE = "Not earned on this character",
+    PROGRESS_UNKNOWN_CHALLENGE = "Challenge #%d",
+    PROGRESS_NO_TITLE = "No PvP title",
+    PROGRESS_NO_REPORT = "No report",
+    PROGRESS_NO_CHALLENGE_REPORT = "No challenge report for this category.",
+    PROGRESS_REPORT_COUNT = "%d of %d guild members reporting",
+    PROGRESS_WAITING_FOR_REPORTS = "Waiting for guild progress reports.",
     GUILD_DIRECTORY_SORT_MEMBERS = "Members",
     GUILD_DIRECTORY_SORT_NAME = "Name",
     GUILD_DIRECTORY_SORT_TIP = "Sort guilds by %s.",
@@ -456,6 +516,8 @@ iRC.L = {
     GUILD_MAP_PIN_SIZE_DESC = "Adjust the size of guild-member markers shown on the World Map.",
     LAYER_PANEL_SHOW = "Experimental layer panel",
     LAYER_PANEL_SHOW_DESC = "Show the movable layer estimate. Layer detection and world-data sharing continue while hidden. Numbers may not identify your actual layer. Hidden inside instances.",
+    LAYER_PANEL_UNAVAILABLE = "Layer Detection",
+    LAYER_PANEL_UNAVAILABLE_DESC = "Layer detection is unavailable because WoW: Forever now hides the data addons need to identify your layer.",
     GUILD_MAP_RULE = "Guild Map",
     GUILD_MAP_RULE_DESC = "Allow iRC guild members to share temporary outdoor positions on the World Map. Positions are never saved and are not shared inside instances.",
 
@@ -901,6 +963,6 @@ iRC.L = {
     -- Commands
     COMMAND_CONNECTED = "Connected to %s.",
     COMMAND_GUILD_INACTIVE = "iRC is not connected to %s. The Guild Master must enable iRC for this guild.",
-    COMMAND_HELP = "/irc - main | /irc guild | /irc options | /irc status | /irc inactive [days]",
+    COMMAND_HELP = "/irc - main | /irc guide | /irc guild | /irc options | /irc status | /irc inactive [days]",
     COMMAND_NOT_CONNECTED = "No guild connection. Join a guild to use iRC.",
 }

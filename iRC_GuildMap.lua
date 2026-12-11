@@ -68,6 +68,7 @@ local lastLayerBroadcastSignature
 local lastLayerBroadcastAt = 0
 local layerGroup = { members = {}, valid = false }
 local layerGroupRefreshPending, layerGroupQueryPending = false, false
+local layerGroupUpdateDeferred
 
 local function layerScanBlockedByCombat()
     -- A false result allows scanning; only a missing helper blocks by default.
@@ -111,6 +112,7 @@ local function layerGroupUnitName(unit)
 end
 
 function GuildMap:RefreshLayerGroup()
+    if layerGroupUpdateDeferred then return false end
     -- Membership is read outside combat and cached for receive-side trust.
     -- A deferred roster change invalidates the old cache until it is readable.
     if layerScanBlockedByCombat() then
@@ -645,7 +647,7 @@ local function initializeLayerPanel()
 end
 
 function GuildMap:GetLocalLayer()
-    if not localLayer then return nil end
+    if iRC.LayerDetectionUnavailable or not localLayer then return nil end
     local now = GetTime and GetTime() or 0
     if now - (localLayer.seenAt or 0) > LOCAL_LAYER_LIFETIME then
         localLayer = nil
@@ -666,6 +668,7 @@ local function shouldShowLayerPanel()
 end
 
 function GuildMap:UpdateLocalLayerDisplay()
+    if iRC.LayerDetectionUnavailable then return end
     local layer = self:GetLocalLayer()
     if mapControls and mapControls.layerLabel then
         mapControls.layerLabel:SetShown(shouldShowLayerPanel())
@@ -811,6 +814,7 @@ local function beginLocalLayerAssignment(candidate)
 end
 
 function GuildMap:ObserveLocalLayer(unit, source)
+    if iRC.LayerDetectionUnavailable then return false end
     if type(unit) ~= "string" or not UnitGUID then return false end
     if iRC.IsForeverClient and not iRC:IsForeverClient() then return false end
     if layerScanBlockedByCombat() then return false end
@@ -892,6 +896,7 @@ function GuildMap:ObserveLocalLayer(unit, source)
 end
 
 function GuildMap:RefreshLocalLayerEvidence()
+    if iRC.LayerDetectionUnavailable then return false end
     if layerScanBlockedByCombat() then return false end
     local observed = self:ObserveLocalLayer("target", "target")
     if self:ObserveLocalLayer("mouseover", "mouseover") then observed = true end
@@ -908,6 +913,7 @@ function GuildMap:RefreshLocalLayerEvidence()
 end
 
 function GuildMap:ClearLocalLayer(transitioning)
+    if iRC.LayerDetectionUnavailable then return end
     localLayer = nil
     pendingLocalLayer = nil
     layerTransitioning = transitioning == true
@@ -927,12 +933,14 @@ local function broadcastLayerTransition()
 end
 
 function GuildMap:SetLayerPanelShown(enabledValue)
+    if iRC.LayerDetectionUnavailable then return end
     iRC:GetSettings().showLayerPanel = enabledValue and true or false
     initializeLayerPanel()
     self:UpdateLocalLayerDisplay()
 end
 
 function GuildMap:ReceiveLayerState(parts, sender)
+    if iRC.LayerDetectionUnavailable then return false end
     if type(parts) ~= "table" or tostring(parts[2] or "") ~= LAYER_WIRE_VERSION then return false end
     local zoneUID = tonumber(parts[3])
     local serverId = tonumber(parts[4])
@@ -1008,6 +1016,7 @@ local function throttleLayerSwapMessage(senderKey, messageKey)
 end
 
 function GuildMap:ReceiveLayerSwapMessage(message, sender, distribution)
+    if iRC.LayerDetectionUnavailable then return false end
     if iRC:HasSecretValues(message, sender, distribution) then return false end
     if distribution ~= "GUILD" and distribution ~= "WHISPER" and distribution ~= "CHANNEL" then return false end
     message, sender = tostring(message or ""), tostring(sender or "")
@@ -1047,6 +1056,7 @@ function GuildMap:ReceiveLayerSwapMessage(message, sender, distribution)
 end
 
 function GuildMap:GetUserLayer(name)
+    if iRC.LayerDetectionUnavailable then return nil end
     local senderKey = iRC:NormalizeName(name)
     local entry = layerUsers[senderKey]
     if not entry and senderKey ~= "" then
@@ -1092,6 +1102,7 @@ function GuildMap:GetUserLayer(name)
 end
 
 function GuildMap:ReceiveLayerTransition(parts, sender)
+    if iRC.LayerDetectionUnavailable then return false end
     if type(parts) ~= "table"
         or tostring(parts[2] or "") ~= LAYER_WIRE_VERSION then return false end
     local mapId = tonumber(parts[3])
@@ -1891,12 +1902,14 @@ local function initializeMap()
         GuildMap:SetShown(self:GetChecked() and true or false)
         if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
     end)
-    mapControls.layerLabel = mapControls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    mapControls.layerLabel:SetPoint("TOPRIGHT", showToggle, "BOTTOMRIGHT", 0, -3)
-    mapControls.layerLabel:SetWidth(270)
-    mapControls.layerLabel:SetJustifyH("RIGHT")
-    mapControls.layerLabel:SetWordWrap(false)
-    addLabelOutline(mapControls.layerLabel)
+    if not iRC.LayerDetectionUnavailable then
+        mapControls.layerLabel = mapControls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        mapControls.layerLabel:SetPoint("TOPRIGHT", showToggle, "BOTTOMRIGHT", 0, -3)
+        mapControls.layerLabel:SetWidth(270)
+        mapControls.layerLabel:SetJustifyH("RIGHT")
+        mapControls.layerLabel:SetWordWrap(false)
+        addLabelOutline(mapControls.layerLabel)
+    end
     local function updateToggle()
         local visible = enabled() and WorldMapFrame:IsShown()
         mapControls:SetShown(visible)
@@ -2014,33 +2027,49 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
-frame:RegisterEvent("PLAYER_TARGET_CHANGED")
-frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
-frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("SHARD_TRANSFER") then
-    frame:RegisterEvent("SHARD_TRANSFER")
+if not iRC.LayerDetectionUnavailable then
+    frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+    frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+    frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+    if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("SHARD_TRANSFER") then
+        frame:RegisterEvent("SHARD_TRANSFER")
+    end
 end
 frame:RegisterEvent("CHAT_MSG_ADDON")
 local function scheduleLayerEvidenceRefresh(delay)
+    if iRC.LayerDetectionUnavailable then return end
     if not C_Timer or not C_Timer.After then
         GuildMap:RefreshLocalLayerEvidence()
         return
     end
     C_Timer.After(delay or 0, function() GuildMap:RefreshLocalLayerEvidence() end)
 end
+
+local function refreshGroupRoster()
+    layerGroupUpdateDeferred = nil
+    GuildMap:RefreshLayerGroup()
+    queryNewLayerGroup()
+    if not iRC:IsForeverClient() or not layerScanBlockedByCombat() then
+        for name in pairs(groupedMembers()) do clearPin(name) end
+    end
+    GuildMap:UpdatePins()
+end
+
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         if initialized then return end
         initialized = true
         GuildMap:RefreshLayerGroup()
-        initializeLayerPanel()
-        GuildMap:UpdateLocalLayerDisplay()
-        if not layerPanelTicker and C_Timer and C_Timer.NewTicker then
-            layerPanelTicker = C_Timer.NewTicker(15, function()
-                broadcastLayerTransition()
-                GuildMap:UpdateLocalLayerDisplay()
-            end)
+        if not iRC.LayerDetectionUnavailable then
+            initializeLayerPanel()
+            GuildMap:UpdateLocalLayerDisplay()
+            if not layerPanelTicker and C_Timer and C_Timer.NewTicker then
+                layerPanelTicker = C_Timer.NewTicker(15, function()
+                    broadcastLayerTransition()
+                    GuildMap:UpdateLocalLayerDisplay()
+                end)
+            end
         end
         if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_WorldMap") then armMapInitialization() end
         GuildMap:SchedulePosition(1.5, 0.5, true)
@@ -2112,16 +2141,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
         queryNewLayerGroup()
     elseif event == "GROUP_ROSTER_UPDATE" then
-        GuildMap:RefreshLayerGroup()
-        queryNewLayerGroup()
-        -- Remove newly grouped members immediately, even if the full map
-        -- refresh is deferred by combat low-traffic mode.
-        if iRC:IsForeverClient() and layerScanBlockedByCombat() then
-            GuildMap:UpdatePins()
-            return
+        if iRC.DeferPvPRosterCheck and iRC:DeferPvPRosterCheck("guild-map", refreshGroupRoster) then
+            -- Trust the refreshed roster only after inspecting its current membership.
+            layerGroupUpdateDeferred, layerGroup.valid = true, false
+        else
+            refreshGroupRoster()
         end
-        for name in pairs(groupedMembers()) do clearPin(name) end
-        GuildMap:UpdatePins()
     elseif event == "CHAT_MSG_ADDON" then
         local prefix, message, distribution, sender = ...
         if iRC:HasSecretValues(prefix, message, distribution, sender) then return end
@@ -2131,6 +2156,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         local layerVersion, layerMapId, layerNumber, layerServerId, layerInstanceId = tostring(message or "")
             :match("^MAP_LAYER\t([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t(%d+)$")
         if layerVersion then
+            if iRC.LayerDetectionUnavailable then return end
             layerMapId, layerNumber = tonumber(layerMapId), tonumber(layerNumber)
             layerServerId, layerInstanceId = tonumber(layerServerId), tonumber(layerInstanceId)
             local identity = iRC.LayerRegistry:MakeKey(layerServerId, layerInstanceId, layerMapId)
