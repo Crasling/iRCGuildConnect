@@ -43,6 +43,8 @@ local lastTradeRestrictionReason
 local tradeHooksInstalled = {}
 local refreshingTradeGuard = false
 local lastInboxRestrictionKey
+local mailboxOpen, inboxChecks, lastInboxPendingKey = false, {}, nil
+local INBOX_VERIFICATION_SECONDS = 8
 local CONJURED_ITEMS = { [5350]=true,[2288]=true,[2136]=true,[3772]=true,[8077]=true,[8078]=true,[8079]=true,[5349]=true,[1113]=true,[1114]=true,[1487]=true,[8075]=true,[8076]=true,[22895]=true }
 local HEALTHSTONE_ITEMS = { [5512]=true,[19004]=true,[19005]=true,[5511]=true,[19006]=true,[19007]=true,[5509]=true,[19008]=true,[19009]=true,[5510]=true,[19010]=true,[19011]=true,[9421]=true,[19012]=true,[19013]=true }
 local QUEST_ITEMS = { [7740]=true,[7741]=true }
@@ -537,9 +539,51 @@ function Enforcement:InstallMailSendGuards()
     end
 end
 
+local function pendingInboxVerification(sender, code)
+    if not mailboxOpen or not C_Timer or not C_Timer.After then return nil end
+    local rosterPending = code == "OUTSIDE_GUILD" and iRC.IsGuildRosterReady and not iRC:IsGuildRosterReady()
+    local verifySender = code == "NO_SAVED_VERIFICATION" and iRC.RaceLockedSync
+        and iRC.RaceLockedSync.RequestMailVerification
+    if not rosterPending and not verifySender then return nil end
+    local key = rosterPending and "roster" or "sender:" .. iRC:NormalizeName(sender)
+    local check = inboxChecks[key]
+    if not check then
+        check = {}
+        inboxChecks[key] = check
+        if rosterPending then
+            iRC:RefreshGuildRoster()
+        elseif not iRC.RaceLockedSync:RequestMailVerification(sender) then
+            C_Timer.After(2, function()
+                if mailboxOpen and inboxChecks[key] == check then iRC.RaceLockedSync:RequestMailVerification(sender) end
+            end)
+        end
+        C_Timer.After(INBOX_VERIFICATION_SECONDS, function()
+            if not mailboxOpen or inboxChecks[key] ~= check then return end
+            check.finished = true
+            Enforcement:UpdateInboxRestriction()
+        end)
+    end
+    if check.finished then
+        return nil, rosterPending and "GUILD_FOUND_INBOX_ROSTER_UNAVAILABLE" or nil
+    end
+    return rosterPending and "GUILD_FOUND_INBOX_PENDING_ROSTER" or "GUILD_FOUND_INBOX_PENDING_SENDER"
+end
+
+local function mailSendWindow(daysLeft, codAmount, returned)
+    if (iRC.HasSecretValues and iRC:HasSecretValues(daysLeft, returned)) or returned or type(daysLeft) ~= "number"
+        or daysLeft ~= daysLeft or daysLeft <= 0 then return end
+    local duration = (tonumber(codAmount) or 0) > 0 and 3 or 30
+    if daysLeft > duration then return end
+    -- Expiry gives an approximate window. Require verified history across
+    -- the whole window, including delivery delay and an integer-day reading.
+    local estimate = time() - (duration - daysLeft) * 86400
+    local uncertainty = daysLeft % 1 == 0 and 90000 or 7200
+    return math.floor(estimate - uncertainty), math.min(time(), math.ceil(estimate + uncertainty))
+end
+
 local function getInboxRestriction(index, statusCache)
     if not isGuildFoundEconomyActive() or not GetInboxHeaderInfo then return false end
-    local _, _, sender, _, money, codAmount, _, hasItem, _, _, _, canReply, isGameMaster = GetInboxHeaderInfo(index)
+    local _, _, sender, _, money, codAmount, daysLeft, hasItem, _, returned, _, canReply, isGameMaster = GetInboxHeaderInfo(index)
     if iRC.HasSecretValues and iRC:HasSecretValues(sender, money, codAmount, hasItem, canReply, isGameMaster) then return true, nil, true end
     local containsValue = (tonumber(money) or 0) > 0 or (tonumber(codAmount) or 0) > 0
         or hasItem == true or type(hasItem) == "number" and hasItem > 0
@@ -558,20 +602,24 @@ local function getInboxRestriction(index, statusCache)
         end
     end
 
-    local allowed = statusCache and statusCache[sender]
-    local reason
-    if allowed == nil then
-        allowed, reason = iRC:GetGuildFoundTradeStatus(sender, true)
-        allowed = allowed == true
-        if statusCache then statusCache[sender] = allowed end
-    end
-    if allowed then return false end
     if not containsValue then return false end
 
     -- Quest rewards and other game-generated deliveries remain usable. They
     -- cannot be replied to; ordinary player mail can.
     if canReply == false or isGameMaster then return false end
-    return true, sender, false, reason
+
+    local result = statusCache and statusCache[sender]
+    if not result then
+        result = { iRC:GetGuildFoundTradeStatus(sender, true) }
+        if statusCache then statusCache[sender] = result end
+    end
+    if result[1] then return false end
+    local earliest, latest = mailSendWindow(daysLeft, codAmount, returned)
+    if earliest and iRC.RaceLockedSync and iRC.RaceLockedSync.HasMailEligibilityAt
+        and iRC:GetGuildFoundTradeStatus(sender, true, earliest, latest) then return false end
+    local pending, unavailable = pendingInboxVerification(sender, result[3])
+    local detail = pending or unavailable
+    return true, sender, pending ~= nil, detail and iRC:Text(detail, sender) or result[2]
 end
 
 local function currentInboxIndex(index)
@@ -585,6 +633,7 @@ local function recordRestrictedInboxBypass(action, index)
     index = currentInboxIndex(index)
     local blocked, sender, pending
     if index then blocked, sender, pending = getInboxRestriction(index) end
+    if pending and sender then return end
     if pending then blocked = false end
     if not blocked and protectedInboxEvidence and protectedInboxEvidence.index == index then
         blocked, sender = true, protectedInboxEvidence.sender
@@ -644,6 +693,10 @@ end
 
 function Enforcement:IsInboxMailRestricted(index)
     return getInboxRestriction(index)
+end
+
+function Enforcement:OnGuildRosterRefreshed()
+    if mailboxOpen and next(inboxChecks) then self:UpdateInboxRestriction() end
 end
 
 function Enforcement:ShowInboxRestriction(index, sender, reason)
@@ -706,7 +759,15 @@ function Enforcement:UpdateInboxRestriction()
     if pending then
         -- Preserve a previously blocked action for the API post-hook, even
         -- when its header disappears before that hook runs.
-        if protectedInboxEvidence and protectedInboxEvidence.index ~= tonumber(index) then protectedInboxEvidence = nil end
+        if protectedInboxEvidence and (protectedInboxEvidence.index ~= tonumber(index) or sender ~= nil) then
+            protectedInboxEvidence = nil
+        end
+        if sender and reason then
+            local key = tostring(index) .. ":" .. reason
+            if lastInboxPendingKey ~= key then iRC:Print(iRC.Colors.Yellow .. reason .. iRC.Colors.Reset) end
+            lastInboxPendingKey = key
+            lastInboxRestrictionKey = nil
+        end
     elseif blocked and (not protectedInboxEvidence or protectedInboxEvidence.key ~= restrictionKey) then
         protectedInboxEvidence = {
             key = restrictionKey,
@@ -719,10 +780,12 @@ function Enforcement:UpdateInboxRestriction()
         protectedInboxEvidence = nil
     end
     if not pending then
-        if restrictionKey and restrictionKey ~= lastInboxRestrictionKey then
+        lastInboxPendingKey = nil
+        local noticeKey = restrictionKey and restrictionKey .. ":" .. (reason or "")
+        if noticeKey and noticeKey ~= lastInboxRestrictionKey then
             self:ShowInboxRestriction(index, sender, reason)
         end
-        lastInboxRestrictionKey = restrictionKey
+        lastInboxRestrictionKey = noticeKey
     end
     restrictInboxFooter(_G.OpenMailFrame, blocked)
     local inbox = _G.InboxFrame or (_G.MailFrame and _G.MailFrame.InboxFrame)
@@ -1106,9 +1169,9 @@ frame:SetScript("OnEvent", function(_, event, unit, targetAccepted)
     elseif event == "AUCTION_HOUSE_SHOW" then
         Enforcement:CloseRestrictedAuctionHouse()
     elseif event == "MAIL_SHOW" then
+        mailboxOpen, inboxChecks = true, {}
         Enforcement:InstallMailAPIGuards()
         Enforcement:InstallMailRecipientGuard()
-        Enforcement:UpdateMailRestriction()
     elseif event == "MAIL_INBOX_UPDATE" then
         Enforcement:InstallMailAPIGuards()
         Enforcement:UpdateInboxRestriction()
@@ -1132,6 +1195,7 @@ frame:SetScript("OnEvent", function(_, event, unit, targetAccepted)
     elseif event == "MAIL_SUCCESS" then
         Enforcement:UpdateMailRestriction()
     elseif event == "MAIL_CLOSED" then
+        mailboxOpen, inboxChecks, lastInboxPendingKey = false, {}, nil
         finalizedMailRecipient = nil
         restrictedInboxBypassKey = nil
         protectedInboxEvidence = nil

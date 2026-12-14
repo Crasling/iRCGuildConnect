@@ -131,6 +131,7 @@ local function store(sender, bucket, entries, pvpRank)
     if bucket == "PVP" then report.pvpRank = pvpRank end
     report.receivedAt = time()
     reports[key] = report
+    if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("progress" .. bucket, sender, sender) end
     if iRC.RaceGrid then iRC.RaceGrid:MarkLocalReportDirty() end
     if iRC.MainUI and iRC.MainUI.frame and iRC.MainUI.frame.category == "Progress" then
         iRC.MainUI:RefreshIfShown()

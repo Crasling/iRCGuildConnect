@@ -16,7 +16,7 @@ local pendingPresenceChecks = {}
 local presenceConnection, reviewTicket, reviewAt, selectedOfficer
 local PROBE_INTERVAL, PROBE_ATTEMPTS, CONFIRMATION_WINDOW, LOGIN_GRACE = 15, 3, 45, 60
 local sessionStartedAt = time()
-local guildRosterSnapshot, guildRosterSnapshotValid = {}, false
+local guildRosterSnapshot, guildRosterSnapshotValid, guildRosterSnapshotKey = {}, false, nil
 local confirmedRankChanges = {}
 local CONFIRMED_RANK_OVERRIDE_LIFETIME = 15
 local memberRows, memberRowsConnection, memberRowsIndex, memberRowsRoster, memberRowsExpiries
@@ -98,6 +98,7 @@ end
 
 local function reconcileMemberRowsWithSnapshot(previous, current)
     local membershipChanged = #previous ~= #current
+    local zonesChanged = false
     local previousByName = {}
     for _, member in ipairs(previous) do previousByName[iRC:NormalizeName(member.name)] = member end
     local refreshedRoster, changedKeys = {}, {}
@@ -108,6 +109,10 @@ local function reconcileMemberRowsWithSnapshot(previous, current)
             membershipChanged = true
         elseif not sameRosterMember(oldMember, member) then
             changedKeys[#changedKeys + 1] = key
+        elseif oldMember.zone ~= member.zone then
+            zonesChanged = true
+            local index = memberRowsIndex and memberRowsIndex[key]
+            if index then memberRows[index].zone = member.zone end
         end
         refreshedRoster[key] = member
     end
@@ -120,7 +125,7 @@ local function reconcileMemberRowsWithSnapshot(previous, current)
     end
     if #changedKeys > 0 then bumpMemberRowsRevision() end
     memberRowsRoster = refreshedRoster
-    return #changedKeys > 0
+    return #changedKeys > 0, zonesChanged
 end
 
 local function getRankName(rankIndex)
@@ -155,10 +160,17 @@ local function pruneDepartedMemberData(self, snapshot)
     local connection = self:GetConnection()
     if not connection or #snapshot < 1 then return end
 
-    local currentNames, currentIds = {}, {}
+    local currentNames, currentIds, currentGuids = {}, {}, {}
     for _, member in ipairs(snapshot) do
-        currentNames[self:NormalizeName(member.name)] = true
+        local key = self:NormalizeName(member.name)
+        currentNames[key] = true
+        if not self:IsSecretValue(member.guid) and type(member.guid) == "string" and member.guid ~= "" then
+            currentGuids[key] = member.guid
+        end
         currentIds[memberKey(member.name, member.guid)] = true
+    end
+    if self.RaceLockedSync and self.RaceLockedSync.ReconcileMailHistory then
+        self.RaceLockedSync:ReconcileMailHistory(connection, currentNames, currentGuids)
     end
 
     for _, field in ipairs({ "members", "guildFoundRoster", "professionMembers", "attentionSince", "memberPermissions" }) do
@@ -180,13 +192,16 @@ local function pruneDepartedMemberData(self, snapshot)
 end
 
 function iRC:GetGuildRosterSnapshot()
-    if guildRosterSnapshotValid then return guildRosterSnapshot, false end
-    local previousSnapshot = guildRosterSnapshot
+    local guildKey = self:GetGuildKey()
+    if guildRosterSnapshotValid and guildKey == guildRosterSnapshotKey then return guildRosterSnapshot, false end
+    guildRosterSnapshotValid = false
+    local previousSnapshot = guildKey == guildRosterSnapshotKey and guildRosterSnapshot or {}
     local snapshot = {}
     local nativeMembers = self.RosterRaces and self.RosterRaces:GetNativeMembers(self:GetConnection())
     local count = GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers(true) or 0
     for index = 1, count do
-        local name, rankName, rankIndex, level, className, _, publicNote, officerNote, online, _, classFile, _, _, _, _, _, guid = GetGuildRosterInfo(index)
+        local name, rankName, rankIndex, level, className, zone, publicNote, officerNote, online, _, classFile,
+            _, _, _, _, _, guid = GetGuildRosterInfo(index)
         if name then
             local nameKey = self:NormalizeName(name)
             local native = nativeMembers and not self:IsSecretValue(guid) and nativeMembers.byGuid[guid]
@@ -231,6 +246,7 @@ function iRC:GetGuildRosterSnapshot()
                 rosterProfession1ID = native and native.profession1ID,
                 rosterProfession2ID = native and native.profession2ID,
                 online = online and true or false,
+                zone = online and not self:IsSecretValue(zone) and type(zone) == "string" and zone ~= "" and zone or nil,
                 guid = guid,
                 publicNote = publicNote,
                 officerNote = officerNote,
@@ -239,10 +255,10 @@ function iRC:GetGuildRosterSnapshot()
         end
     end
     local inGuildConnection = self:IsInGuildConnection()
-    local snapshotChanged = false
-    if #snapshot > 0 then
+    local snapshotChanged, zonesChanged = false, false
+    if #snapshot > 0 and #snapshot == count then
         pruneDepartedMemberData(self, snapshot)
-        snapshotChanged = reconcileMemberRowsWithSnapshot(previousSnapshot, snapshot)
+        snapshotChanged, zonesChanged = reconcileMemberRowsWithSnapshot(previousSnapshot, snapshot)
     elseif not inGuildConnection then
         snapshotChanged = #previousSnapshot > 0
         self:InvalidateGuildMemberRows()
@@ -253,11 +269,17 @@ function iRC:GetGuildRosterSnapshot()
         return previousSnapshot, false
     end
     guildRosterSnapshot = snapshot
+    guildRosterSnapshotKey = guildKey
     -- An empty result during initial guild loading is not authoritative; keep
     -- retrying until WoW supplies the roster or confirms that we have no guild.
     guildRosterSnapshotValid = #snapshot > 0 or not inGuildConnection
     if self.RosterRaces then self.RosterRaces:Reconcile(self:GetConnection(), snapshot) end
-    return guildRosterSnapshot, snapshotChanged
+    return guildRosterSnapshot, snapshotChanged, zonesChanged
+end
+
+function iRC:IsGuildRosterReady()
+    local roster = self:GetGuildRosterSnapshot()
+    return guildRosterSnapshotValid and #roster > 0
 end
 
 -- Member verification and warning election --------------------------------
@@ -699,6 +721,7 @@ local function buildGuildRosterRows(self, roster, connection)
             if guid and guid ~= "" and profileGuid and profileGuid ~= "" and profileGuid ~= guid then
                 profiles[key] = nil
                 if connection.guildFoundRoster then connection.guildFoundRoster[key] = nil end
+                if connection.guildFoundMailHistory then connection.guildFoundMailHistory[key] = nil end
                 if connection.professionMembers then connection.professionMembers[key] = nil end
                 if connection.attentionSince then connection.attentionSince[key] = nil end
                 reportedPresenceMismatches[key], pendingPresenceChecks[key] = nil, nil
@@ -724,7 +747,7 @@ local function buildGuildRosterRows(self, roster, connection)
                 name = name, guid = guid or (profile and profile.guid) or "", rankIndex = rankIndex or 99,
                 rankName = rosterMember.rankName,
                 level = level or (profile and profile.level) or 1, class = memberClass,
-                race = race, online = online and true or false, profile = profile,
+                race = race, online = online and true or false, zone = rosterMember.zone, profile = profile,
                 rosterProfession1ID = rosterMember.rosterProfession1ID,
                 rosterProfession2ID = rosterMember.rosterProfession2ID,
                 dead = profile and type(profile.deadGuid) == "string" and profile.deadGuid ~= ""
@@ -830,10 +853,20 @@ function iRC:GetRaceOverview()
     return result
 end
 
+local function refreshVisibleMemberZones()
+    local ui = iRC.MainUI
+    local mainFrame = ui and ui.frame
+    if mainFrame and mainFrame.category == "Guild Members" and mainFrame:IsShown() and ui.RenderMemberRows then
+        ui:RenderMemberRows()
+    end
+end
+
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("GUILD_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 for _, event in ipairs({ "CLUB_MEMBER_ADDED", "CLUB_MEMBER_REMOVED", "CLUB_MEMBER_UPDATED", "CLUB_MEMBERS_UPDATED" }) do
     if not C_EventUtils or C_EventUtils.IsEventValid(event) then frame:RegisterEvent(event) end
 end
@@ -862,6 +895,8 @@ frame:SetScript("OnEvent", function(_, event, clubId)
                 if iRC:IsGuildConnectionActive() and iRC:HasGuildPermission("presence") then queuePresenceReview(1) end
             end)
         end
+    elseif event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
+        refreshVisibleMemberZones()
     elseif event == "GUILD_ROSTER_UPDATE" or event:match("^CLUB_MEMBER")
         or event == "PLAYER_REGEN_ENABLED" and iRC.RosterRaces and iRC.RosterRaces:NeedsNativeRefresh() then
         if iRC.RosterRaces then iRC.RosterRaces:InvalidateNativeMembers() end
@@ -872,7 +907,8 @@ frame:SetScript("OnEvent", function(_, event, clubId)
             if rosterUpdateTicket ~= ticket then return end
             rosterUpdateTicket = nil
             iRC:InvalidateGuildRosterSnapshot()
-            local _, rosterChanged = iRC:GetGuildRosterSnapshot()
+            local _, rosterChanged, zonesChanged = iRC:GetGuildRosterSnapshot()
+            if iRC.Enforcement then iRC.Enforcement:OnGuildRosterRefreshed() end
             if rosterChanged and iRC.GuildMap then iRC.GuildMap:Cleanup() end
             iRC:CheckGuildRosterForNewMembers()
             if rosterChanged and iRC.RaceGrid and iRC.RaceGrid.MarkLocalReportDirty then
@@ -881,6 +917,7 @@ frame:SetScript("OnEvent", function(_, event, clubId)
             if iRC.Identity and iRC.Identity.HandleRosterUpdate then iRC.Identity:HandleRosterUpdate() end
             if iRC:IsGuildConnectionActive() and iRC:HasGuildPermission("presence") then queuePresenceReview(1) end
             if rosterChanged and iRC.ConnectionDashboard then iRC.ConnectionDashboard:RefreshIfShown() end
+            if zonesChanged and not rosterChanged then refreshVisibleMemberZones() end
             if rosterChanged and iRC.MainUI and iRC.MainUI.frame
                 and (iRC.MainUI.frame.category == "Guild Members"
                     or iRC.MainUI.frame.category == "Guild Overview"

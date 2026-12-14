@@ -99,6 +99,9 @@ assert(row().values[5] == addon.L.RL_CLEAN and warning(member) == nil)
 member.verification.state = "offline"
 assert(row().values[4] == "" and row().values[5] == "", "offline rows do not claim live verification")
 assert(dashboard:GetNeedsAttentionCount() == 0)
+member.raceLockedStatus.playtimeReviewPending = true
+assert(row().values[5] == addon.L.GF_REPORT_PLAYED_REVIEW and dashboard:GetNeedsAttentionCount() == 1
+    and warning(member) == nil, "officers can see an offline playtime review without issuing a violation warning")
 addon.Identity.IsPersonalBank = function() return true end
 mode, member.verification.state = "SELF_FOUND", "verified"
 member.raceLockedStatus = { verified = false, clean = true }

@@ -22,7 +22,7 @@ function UnitClass() return "Warrior", "WARRIOR" end
 function GetNumGuildMembers() return #roster end
 function GetGuildRosterInfo(index)
     local row = roster[index]
-    return row.name .. "-Soulseeker", "Rank", row.rank, row.level or 10, "Warrior", nil, nil, nil, row.online, nil, "WARRIOR", nil, nil, nil, nil, nil, row.guid or ("Player-1-" .. row.name)
+    return row.name .. "-Soulseeker", "Rank", row.rank, row.level or 10, "Warrior", row.zone, nil, nil, row.online, nil, "WARRIOR", nil, nil, nil, nil, nil, row.guid or ("Player-1-" .. row.name)
 end
 function GetGuildInfo()
     for _, row in ipairs(roster) do if row.name == player then return "Darkspear Tribe", "Rank", row.rank end end
@@ -39,6 +39,7 @@ local private = {}
 assert(loadfile("iRC_Core.lua"))("iRC", private)
 assert(loadfile("Localization/enUS.lua"))("iRC", private)
 assert(loadfile("iRC_Guild.lua"))("iRC", private)
+local guildFrame = frames[#frames]
 assert(loadfile("iRC_Connection.lua"))("iRC", private)
 local connectionFrame, iRC = frames[#frames], private.iRC
 local originalSecretChecker = issecretvalue
@@ -348,6 +349,38 @@ assert(rosterReads == 2000 and expiredRows[3] == priorUntouchedRow,
     "presence expiry does not rebuild the roster or unrelated offline rows")
 print("Large-guild test passed: 1000 members, " .. (connectionReads / 2) .. " connection lookup(s) per pass.")
 
+do
+    local revision = iRC:GetGuildRosterRevision()
+    roster[2].zone, roster[3].zone = "Durotar", "Orgrimmar"
+    iRC:InvalidateGuildRosterSnapshot()
+    local snapshot, rosterChanged, zonesChanged = iRC:GetGuildRosterSnapshot()
+    assert(snapshot[2].zone == "Durotar" and snapshot[3].zone == nil,
+        "only online members expose their current zone")
+    assert(zonesChanged and not rosterChanged and iRC:GetGuildRosterRevision() == revision
+        and iRC:GetGuildRosterRows() == rosterRows and priorChangedRow.zone == "Durotar",
+        "a zone-only roster change updates the cached row without invalidating the roster")
+
+    local restrictedZone, oldSecretChecker = {}, issecretvalue
+    issecretvalue = function(value) return rawequal(value, restrictedZone) end
+    roster[2].zone = restrictedZone
+    iRC:InvalidateGuildRosterSnapshot()
+    assert(iRC:GetGuildRosterRows()[2].zone == nil, "restricted roster zones are never shown or cached")
+    issecretvalue = oldSecretChecker
+
+    local renders, uiBefore = 0, iRC.MainUI
+    iRC.MainUI = {
+        frame = { category = "Guild Members", IsShown = function() return true end },
+        RenderMemberRows = function() renders = renders + 1 end,
+    }
+    local readsBefore = rosterReads
+    guildFrame:OnEvent("ZONE_CHANGED_NEW_AREA")
+    iRC.MainUI.frame.category = "Guild Overview"
+    guildFrame:OnEvent("ZONE_CHANGED_NEW_AREA")
+    assert(renders == 1 and rosterReads == readsBefore,
+        "changing zone refreshes the visible member list without rereading the roster")
+    iRC.MainUI = uiBefore
+end
+
 -- Test the real visible-row renderer with lightweight WoW frame mocks.
 unpack = table.unpack
 local methods = {}
@@ -409,18 +442,21 @@ assert(rosterReads == rowsBefore and connectionReads - connectionBefore <= 20,
 assert(view.rows[1].OnClick == view.rowData[1].onClick, "pooled row receives current click handler")
 assert(view.rowData[1].values and view.rowData[11].verificationMember and not view.rowData[11].values,
     "verification details are built only for rows inside the visible pool")
-local verificationCache = view.verificationCache
+local verificationCache = dashboard.verificationCache
+local attention, relevant = dashboard:GetNeedsAttentionCount()
+assert(relevant and attention == verificationCache.attention and dashboard.verificationCache == verificationCache,
+    "the sidebar count reuses the verification model")
 offset = 499 * 42
 dashboard:RenderVisibleRows()
 assert(view.rowData[500].values and not view.rowData[500].verificationMember,
     "a verification row is materialized when it scrolls into view")
 offset = 0
 dashboard:Refresh()
-assert(view.verificationCache == verificationCache,
+assert(dashboard.verificationCache == verificationCache,
     "unchanged verification refreshes reuse the prepared member model")
 view.filters.Verification = "offline"
 dashboard:Refresh()
-assert(#view.rowData == view.verificationCache.offline,
+assert(#view.rowData == dashboard.verificationCache.offline,
     "the Offline filter includes both offline and inactive members counted in its badge")
 view.filters.Verification = "attention"
 dashboard:Refresh()
@@ -465,4 +501,14 @@ dashboard:RefreshIfShown(); dashboard:Refresh(); callbacks[2]()
 assert(refreshes == 2, "manual refresh cancels the pending redraw")
 dashboard:RefreshIfShown(); shown = false; callbacks[3]()
 assert(refreshes == 2, "hidden windows skip queued work")
+local sidebarUpdates = 0
+iRC.MainUI = {
+    frame = { tabs = { ["Verification Management"] = { IsVisible = function() return true end } } },
+    UpdateVerificationAttention = function() sidebarUpdates = sidebarUpdates + 1 end,
+}
+dashboard:RefreshIfShown()
+dashboard:RefreshIfShown()
+assert(#callbacks == 4, "a visible sidebar shares one queued refresh even off the verification page")
+callbacks[4]()
+assert(sidebarUpdates == 1 and refreshes == 2, "only the alert updates while the verification page is closed")
 print("Dashboard performance tests passed: bounded row pool, scrolling, timer isolation and redraw coalescing.")

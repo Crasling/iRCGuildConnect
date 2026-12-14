@@ -75,4 +75,15 @@ assert(names(addon:GetGuildDirectoryOverview("PVE")) == names(pve), "max-level c
 for _, entry in ipairs(pve) do
     assert(entry.rank == nil and entry.score == nil, "directory reports do not acquire competitive placements")
 end
+local recent = report("Week-old Guild", 1, 1, 1, 0)
+local atLimit = report("Fifteen-day Guild", 1, 1, 1, 0)
+local expired = report("Expired Guild", 1, 1, 1, 0)
+recent.timestamp = time() - 7 * 86400
+atLimit.timestamp = time() - 15 * 86400
+expired.timestamp = atLimit.timestamp - 1
+for _, entry in ipairs({ recent, atLimit, expired }) do assert(grid:StoreGuildReport(entry, true, true)) end
+local byName = {}
+for _, entry in ipairs(addon:GetGuildDirectoryOverview("NAME")) do byName[entry.guildName] = entry end
+assert(byName[recent.guildName] == recent and recent.cached and byName[atLimit.guildName] == atLimit
+    and not byName[expired.guildName], "cached directory reports remain visible through fifteen days")
 print("PASS: directory progress sort choices, unknown progress, alphabetical ties, own guild, and max-level independence")

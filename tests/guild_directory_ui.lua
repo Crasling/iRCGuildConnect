@@ -27,6 +27,7 @@ function methods:SetText(value)
     if self.fontString then self.fontString:SetText(value) else self.label = value end
 end
 function methods:SetTextColor(red, green, blue) self.textColor = { red, green, blue } end
+function methods:GetTextColor() return table.unpack(self.textColor or { 1, 1, 1 }) end
 function methods:GetText() return self.label or "" end
 function methods:SetFormattedText(format, ...) self:SetText(string.format(format, ...)) end
 function methods:SetFontString(fontString) self.fontString = fontString end
@@ -44,13 +45,16 @@ end
 function methods:SetWordWrap(value) self.wordWrap = value end
 function methods:CreateFontString(_, _, template) return widget("FontString", self, template) end
 function methods:CreateTexture() return widget("Texture", self) end
+function methods:CreateLine() return widget("Line", self) end
+function methods:CreateAnimationGroup() return widget("AnimationGroup", self) end
+function methods:CreateAnimation() return widget("Animation", self) end
+function methods:Play() self.playing = true end
+function methods:Stop() self.playing = false end
+function methods:SetAlpha(value) self.alpha = value end
 function methods:SetTexture(value) self.texture = value end
-function methods:SetKeepModelOnHide(value) self.keepModelOnHide = value end
-function methods:SetUnit(value)
-    if self.kind == "PlayerModel" and not self:IsVisible() and not self.keepModelOnHide then return false end
-    self.unit = value
-    return true
-end
+function methods:GetTexture() return self.texture end
+function methods:RegisterEvent(event) self.events = self.events or {}; self.events[event] = true end
+function methods:UnregisterAllEvents() self.events = {} end
 function methods:SetScript(event, callback) self.scripts[event] = callback end
 function methods:HookScript(event, callback)
     self.hooks[event] = self.hooks[event] or {}
@@ -60,9 +64,13 @@ function methods:Fire(event, ...)
     if self.scripts[event] then self.scripts[event](self, ...) end
     for _, callback in ipairs(self.hooks[event] or {}) do callback(self, ...) end
 end
-function methods:Show() self.shown = true end
-function methods:Hide() self.shown = false end
-function methods:SetShown(value) self.shown = value == true end
+function methods:Show()
+    if not self.shown then self.shown = true; self:Fire("OnShow") end
+end
+function methods:Hide()
+    if self.shown then self.shown = false; self:Fire("OnHide") end
+end
+function methods:SetShown(value) if value == true then self:Show() else self:Hide() end end
 function methods:IsShown() return self.shown end
 function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
 function methods:EnableMouse(value) self.mouseEnabled = value == true end
@@ -95,7 +103,7 @@ local live = { guildName = "Example Guild", name = "Reporter Main", guid = "Play
     guildHomepageIcon = 1, guildHomepageTag = "PVE", guildContacts = "Saved Contact",
     classBreakdownMode = "ALL", classBreakdownMinLevel = 1, classBreakdownMaxLevel = 60,
 }
-local addon = { ColorValues = { Orange = { 1, .59, .09 }, Green = { .3, 1, .35 }, Gray = { .5, .5, .5 } },
+local addon = { ColorValues = { Orange = { 1, .59, .09 }, Green = { .3, 1, .35 }, Yellow = { 1, 1, 0 }, Gray = { .5, .5, .5 } },
     Colors = setmetatable({}, { __index = function() return "" end }),
     GuildHomepageIcons = { "SavedIcon", "DraftIcon" } }
 local private = { iRC = addon }
@@ -112,6 +120,7 @@ function addon:NormalizeName(name)
     return tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%-", " "):gsub("%s+", " "):lower()
 end
 function addon:FormatPlayerName(name) return name end
+function addon:IsSecretValue() return false end
 function addon:FormatInviteContactName(name) return name end
 function addon:GetPlayerName() return "First Main" end
 function addon:GetGuildKey() return guildKey end
@@ -127,6 +136,35 @@ function addon:GetSettings() return {} end
 function addon:OpenWhisper() error("the preview must not contact players") end
 addon.RaceGrid = { GetLocalReport = function() return live end }
 assert(loadfile("Localization/enUS.lua"))("iRC", private)
+local coreFile = assert(io.open("iRC_Core.lua", "r"))
+local coreSource = coreFile:read("*a"); coreFile:close()
+local paletteStart = assert(coreSource:find("local PANEL_BACKDROP", 1, true))
+local paletteEnd = assert(coreSource:find("function iRC:StyleScrollFrame", paletteStart, true))
+assert(load("local iRC = ...\n" .. coreSource:sub(paletteStart, paletteEnd - 1), "@iRC_Core.lua"))(addon)
+
+do
+    local window = widget("Frame")
+    local tab = widget("Button", window)
+    local label = tab:CreateFontString()
+    addon:StylePanelNavigation(tab)
+    addon:UpdatePanelNavigation(tab, label, true, false)
+    assert(tab.panelAccent:IsShown() and tab.panelSelection:IsShown() and not tab.panelFace:IsShown(),
+        "the active page has a selection marker")
+    addon:UpdatePanelNavigation(tab, label, true, true)
+    assert(not tab.panelAccent:IsShown() and tab.panelHover.alpha == 0 and tab.panelFace.alpha < 1,
+        "locked pages look unavailable")
+    addon:UpdatePanelNavigation(tab, label, false, false)
+    assert(not tab.panelSelection:IsShown() and tab.panelHover.alpha == 1 and tab.panelFace:IsShown() and tab.panelFace.alpha == 1,
+        "inactive available pages keep their button background and hover")
+    local filter = addon:CreatePanelFilterButton(window, 76, 24, "Online")
+    addon:UpdatePanelNavigation(filter, filter.text, true)
+    assert(filter.text:GetText() == "Online" and filter.panelAccent:IsShown()
+        and filter.panelAccent.points[1][1] == "BOTTOMLEFT" and filter.panelAccent.points[2][1] == "BOTTOMRIGHT",
+        "toolbar filters show a bottom selection marker")
+    local close = addon:CreatePanelCloseButton(window, function() window:Hide() end)
+    close:Fire("OnClick")
+    assert(not window:IsShown(), "the custom close button closes its window directly")
+end
 
 -- Loading only this real source prefix avoids unrelated Lua 5.1-only contact
 -- loops later in the file when the standalone runner uses newer Lua syntax.
@@ -136,9 +174,43 @@ sourceFile:close()
 local boundary = assert(source:find("-- Page refresh and window lifecycle", 1, true))
 local render = assert(load(source:sub(1, boundary - 1)
     .. "\nreturn { create = makeRaceCard, set = setRaceCard, height = guildCardHeight, ui = UI, overview = updateGuildOverview,"
-    .. " memberSearch = applyMemberSearch, memberSort = createMemberSortDropdown, progress = updateProgress,"
+    .. " memberSearch = applyMemberSearch, memberSort = createMemberSortDropdown, progress = updateProgress, guildLog = updateGuildLog,"
+    .. " createVerificationPulse = createVerificationAttentionPulse, createMemberMenu = createGuildMemberMenu,"
     .. " directory = function(frame, view, filter) guildStatsView, guildStatsFilter = view, filter; return updateRaceOverview(frame) end }",
     "@iRC_MainUI.lua"))("iRC", private)
+
+do
+    local window = widget("Frame")
+    local tab = widget("Button", window)
+    render.ui.frame = { tabs = { ["Verification Management"] = tab } }
+    render.createVerificationPulse(tab)
+    local count, reads, allowed, relevant = 1, 0, true, true
+    addon.ConnectionDashboard = { GetNeedsAttentionCount = function()
+        reads = reads + 1
+        return count, relevant
+    end }
+    function addon:HasGuildPermission(permission) return allowed and permission == "verification" end
+    render.ui:UpdateVerificationAttention()
+    assert(tab.attentionTint:IsShown() and tab.attentionPulse.playing, "verification pulses while attention is needed")
+    count = 0
+    render.ui:UpdateVerificationAttention()
+    assert(not tab.attentionTint:IsShown() and not tab.attentionPulse.playing, "resolving the last issue clears the pulse")
+    count = 1
+    render.ui:UpdateVerificationAttention()
+    tab:Hide()
+    tab:Fire("OnHide")
+    local lastRead = reads
+    render.ui:UpdateVerificationAttention()
+    assert(not tab.attentionPulse.playing and reads == lastRead, "hidden tabs stop animating and skip attention checks")
+    tab:Show()
+    allowed = false
+    render.ui:UpdateVerificationAttention()
+    assert(not tab.attentionTint:IsShown() and reads == lastRead, "incident-only access does not expose verification alerts")
+    allowed, relevant = true, false
+    render.ui:UpdateVerificationAttention()
+    assert(not tab.attentionTint:IsShown(), "a hidden Needs attention filter does not trigger a pulse")
+    addon.ConnectionDashboard, addon.HasGuildPermission, render.ui.frame = nil, nil, nil
+end
 
 local function deepCopy(value)
     if type(value) ~= "table" then return value end
@@ -168,6 +240,20 @@ local parent = widget("Container", UIParent)
 parent:SetSize(675, 900)
 local card = render.create(parent)
 card:SetWidth(651)
+for _, sample in ipairs({
+    { age = 5 * 86400, color = addon.ColorValues.Green },
+    { age = 5 * 86400 + 1, color = addon.ColorValues.Yellow },
+    { age = 10 * 86400, color = addon.ColorValues.Yellow },
+    { age = 10 * 86400 + 1, color = { 1, 0.32, 0.28 } },
+    { age = 15 * 86400, color = { 1, 0.32, 0.28 } },
+    { color = addon.PanelColors.muted },
+}) do
+    local snapshot = deepCopy(live)
+    snapshot.timestamp = sample.age and now - sample.age or nil
+    render.set(card, snapshot, true)
+    assert(equal(card.rowAge.textColor, sample.color) and equal(card.freshness.textColor, sample.color),
+        "the list and expanded update texts use the same freshness color and reset on row reuse")
+end
 render.set(card, live, false)
 local compactHeight = render.height(live, false)
 assert(compactHeight <= 44 and card:GetHeight() == compactHeight, "collapsed guilds occupy a slim single-line row")
@@ -324,14 +410,26 @@ assert(not card.groupOutline:IsVisible() and not card.groupBackground:IsVisible(
 
 do
     local oldFrame, oldRefresh, oldProgress = render.ui.frame, render.ui.Refresh, addon.Progress
-    local oldUnitName, oldAchievementInfo, oldIsSecret = UnitName, GetAchievementInfo, addon.IsSecretValue
-    local oldUnitVisible, oldGroupSize = UnitIsVisible, GetNumSubgroupMembers
-    addon.IsSecretValue = function() return false end
+    local oldAchievementInfo, oldIsSecret = GetAchievementInfo, addon.IsSecretValue
+    local savedGlobals = {}
+    for _, key in ipairs({ "UnitName", "UnitIsVisible", "GetNumSubgroupMembers", "UnitIsPlayer", "UnitGUID",
+        "UnitTokenFromGUID", "SetPortraitTexture" }) do savedGlobals[key] = { _G[key] } end
+    local restrictedToken = {}
+    addon.IsSecretValue = function(_, value) return rawequal(value, restrictedToken) end
+    roster[1].guid, roster[2].guid, roster[3].guid, roster[3].race = "Player-First", "Player-Second", "Player-Third", "GNOME"
+    local thirdVisible, unavailablePortrait = false, false
     function UnitName(unit)
         if unit == "player" then return "First Main" end
         if unit == "party1" then return "Third Main" end
     end
-    function UnitIsVisible(unit) return unit == "player" end
+    function UnitIsVisible(unit) return unit == "player" or unit == "party1" and thirdVisible end
+    function UnitIsPlayer(unit) return unit == "player" or unit == "party1" end
+    function UnitGUID(unit) return unit == "player" and "Player-First" or unit == "party1" and "Player-Third" or nil end
+    local tokens = { ["Player-First"] = "player", ["Player-Second"] = "player", ["Player-Third"] = "party1" }
+    function UnitTokenFromGUID(guid) return tokens[guid] end
+    function SetPortraitTexture(texture, unit)
+        if not unavailablePortrait then texture:SetTexture("portrait:" .. UnitGUID(unit)) end
+    end
     function GetNumSubgroupMembers() return 1 end
     function GetAchievementInfo(id)
         return id, "Challenge " .. id, 0, false, nil, nil, nil, "", nil, 1000 + id
@@ -367,9 +465,21 @@ do
         and podium.cards[3].points[1][1] == "BOTTOMRIGHT"
         and podium.cards[1]:GetHeight() > podium.cards[2]:GetHeight(),
         "the lead card sits higher between the two runners-up")
-    assert(podium.cards[2].model:IsShown() and podium.cards[2].model.unit == "player"
-        and not podium.cards[2].icon:IsShown() and podium.cards[1].icon:IsShown(),
-        "a matching in-world unit gets its model and an unavailable unit uses its class icon")
+    local thirdIcon = "Interface\\Icons\\Achievement_Character_Gnome_Male"
+    local secondIcon = "Interface\\Icons\\Spell_Holy_HolyBolt"
+    assert(podium.cards[2].icon.texture == "portrait:Player-First" and podium.cards[1].icon.texture == thirdIcon
+        and podium.cards[3].icon.texture == secondIcon,
+        "visible players use their portrait and unavailable players use a race or class icon")
+    assert(podium.events.UNIT_PORTRAIT_UPDATE)
+    thirdVisible = true
+    podium:Fire("OnEvent", "UNIT_PORTRAIT_UPDATE", "party1")
+    assert(podium.cards[1].icon.texture == "portrait:Player-Third", "a newly visible member gets their portrait")
+    unavailablePortrait, tokens["Player-Third"] = true, restrictedToken
+    podium:Fire("OnEvent", "UNIT_PORTRAIT_UPDATE", "player")
+    assert(podium.cards[1].icon.texture == thirdIcon and podium.cards[2].icon.texture ~= "portrait:Player-First",
+        "restricted tokens and silent native failures fall back without leaving an old portrait on the card")
+    unavailablePortrait, tokens["Player-Third"] = false, "party1"
+    podium:Fire("OnEvent", "UNIT_PORTRAIT_UPDATE", "player")
     frame.scroll:SetVerticalScroll(frame.progressRowsTop + 45)
     render.ui:RenderProgressRows()
     assert(frame.progressRows[1].entry.name == "First Main", "scrolling reuses rows below the podium")
@@ -377,6 +487,7 @@ do
     podium.cards[2]:Fire("OnClick")
     assert(frame.progressSelectedName == "First Main" and not podium:IsShown() and frame.progressRowsTop == 0,
         "selecting a podium member opens their challenge list at the top")
+    assert(next(podium.events) == nil, "hidden podiums stop listening for portrait events")
     assert(frame.progressRows[1].name:GetText() == "Challenge 1" and frame.progressRows[1].icon.texture == 1001,
         "the detail list shows the achievement's name and icon")
 
@@ -391,16 +502,17 @@ do
     frame.progressSelectedName = nil
     render.progress(frame)
     local winner = podium.cards[1]
-    assert(winner.model:IsShown() and winner.model.unit == "player" and not winner.icon:IsShown(),
-        "a new model loads before the podium becomes visible again")
+    assert(winner.icon.texture == "portrait:Player-First",
+        "the portrait refreshes when the ranked character changes while the podium is hidden")
     reports = {}
     render.progress(frame)
     assert(not podium:IsShown() and frame.progressRowsTop == 0 and frame.progressRows[1]:IsShown(),
         "rosters without progress show normal member rows without a podium")
     render.ui.frame, render.ui.Refresh, addon.Progress = oldFrame, oldRefresh, oldProgress
-    UnitName, GetAchievementInfo, addon.IsSecretValue = oldUnitName, oldAchievementInfo, oldIsSecret
-    UnitIsVisible, GetNumSubgroupMembers = oldUnitVisible, oldGroupSize
-    print("PASS: PvE and PvP podiums, character models, missing reports, scrolling and challenge details")
+    GetAchievementInfo, addon.IsSecretValue = oldAchievementInfo, oldIsSecret
+    for key, value in pairs(savedGlobals) do _G[key] = value[1] end
+    roster[1].guid, roster[2].guid, roster[3].guid, roster[3].race = nil, nil, nil, nil
+    print("PASS: PvE and PvP podiums, native portraits, fallbacks, scrolling and challenge details")
 end
 
 local anotherGuild = deepCopy(live)
@@ -565,17 +677,18 @@ assert(#memberView.memberRows == 7, "a compact roster creates only visible rows 
 local mainRow, altRow = memberView.memberRows[1], memberView.memberRows[2]
 assert(mainRow:GetHeight() == 36 and not mainRow.detail.wordWrap and mainRow.memberDivider:IsShown(),
     "roster rows are compact, separated, and keep details on one line")
-assert(mainRow.tag:GetText() == "[Main]" and not mainRow.identityDetail:IsShown(),
-    "the Main tag no longer repeats a second main-character label")
-assert(altRow.tag:GetText() == "[Alt]" and altRow.identityDetail:GetText() == "Main: First Main",
+assert(mainRow.tag:GetText() == "Main" and mainRow.memberTagBackground:IsShown() and not mainRow.identityDetail:IsShown(),
+    "the Main badge does not repeat a second main-character label")
+assert(altRow.tag:GetText() == "Alt" and altRow.identityDetail:GetText() == "Main: First Main",
     "alts keep their confirmed main visible")
-assert(mainRow.onlineTag:GetText() == "ONLINE  |  iRC", "live iRC presence remains prominent")
+assert(mainRow.onlineTag:GetText() == "Online · iRC" and altRow.onlineTag:GetText() == "Offline · 1d",
+    "online addon presence and last-seen status stay readable")
 assert(mainRow.name.textColor[1] == 0.25 and mainRow.name.textColor[2] == 0.78
     and mainRow.name.textColor[3] == 0.92, "the member name uses its class color")
 assert(not plainText(mainRow.detail:GetText()):find("Human", 1, true)
     and not plainText(mainRow.detail:GetText()):find("MAGE", 1, true),
     "the visible row leaves race and class details to the member tooltip")
-assert(plainText(mainRow.detail:GetText()):find("Guild Master | Alchemy 300", 1, true),
+assert(plainText(mainRow.detail:GetText()):find("Guild Master · Alchemy 300", 1, true),
     "the visible summary includes guild rank before professions")
 assert(mainRow.detail:GetText():find("Alchemy |cff", 1, true),
     "profession names stay neutral while known skill numbers keep their progress color")
@@ -596,9 +709,37 @@ tooltipLines = {}
 memberView.memberRows[3]:Fire("OnEnter")
 assert(table.concat(tooltipLines, "\n"):find("Alchemy (skill unavailable)", 1, true),
     "the tooltip still explains why a roster-only profession has no skill number")
+do
+    local previousZoneReader, zone = GetRealZoneText, "Elwynn Forest"
+    GetRealZoneText = function() return zone end
+    memberView.memberData[2].zone = "Stormwind City"
+    memberView.memberData[3].zone = "Elwynn Forest"
+    memberView.memberData[5].zone = "Westfall"
+    render.ui:RenderMemberRows()
+    local green = "|cff4dff59"
+    local nearby = memberView.memberRows[3]
+    assert(nearby.detail:GetText():find(green .. "Elwynn Forest|r", 1, true),
+        "a guildmate in the player's zone is highlighted green")
+    assert(not altRow.detail:GetText():find("Stormwind City", 1, true),
+        "offline guildmates do not display a zone")
+    assert(memberView.memberRows[5].detail:GetText():find("Westfall", 1, true)
+        and not memberView.memberRows[5].detail:GetText():find(green .. "Westfall", 1, true),
+        "other online zones are visible in the standard detail color")
+    tooltipLines = {}
+    nearby:Fire("OnEnter")
+    assert(table.concat(tooltipLines, "\n"):find("Elwynn Forest", 1, true), "hover shows the full zone name")
+    zone = "Westfall"
+    render.ui:RenderMemberRows()
+    assert(mainRow.detail:GetText():find(green .. "Westfall|r", 1, true)
+        and memberView.memberRows[5].detail:GetText():find(green .. "Westfall|r", 1, true)
+        and not nearby.detail:GetText():find(green .. "Elwynn Forest", 1, true),
+        "the player and nearby guildmates update when the player changes zone")
+    GetRealZoneText = previousZoneReader
+end
 memberView.scroll:SetVerticalScroll(500 * 39)
 render.ui:RenderMemberRows()
-assert(#memberView.memberRows == 7 and mainRow.profileName == "Member 501", "scrolling reuses compact row frames")
+assert(#memberView.memberRows == 7 and mainRow.profileName == "Member 501" and not mainRow.memberTagBackground:IsShown(),
+    "scrolling reuses compact row frames and clears the old badge")
 mainRow:Fire("OnClick", "LeftButton")
 assert(openedMember == memberView.memberData[501], "reused rows open the correct current member")
 memberView.scroll:SetVerticalScroll(999 * 39)
@@ -607,8 +748,138 @@ assert(mainRow.profileName == "Member 1000" and not altRow:IsShown(), "the last 
 assert(rosterReads == beforeRosterReads, "scrolling the compact roster does not rebuild guild data")
 print("PASS: compact member rows, full profession hover, confirmed identities, live presence, and bounded scrolling for 1,000 members")
 
+do
+    local oldCursor, oldWhisper, oldIdentity, oldNotes = GetCursorPosition, addon.OpenWhisper, addon.Identity, addon.MemberNotes
+    local oldPermission, oldGuildMaster, oldTestAdmin = addon.HasGuildPermission, addon.IsGuildMaster, addon.IsTestAdmin
+    local oldPopup, oldDialogs = StaticPopup_Show, StaticPopupDialogs
+    local selected, whispered, assigned, notes, cleared
+    local authorized, notesAllowed = false, false
+    local main, alt, other = { name = "First Main" }, { name = "Second Alt" }, { name = "Other Member" }
+    GetCursorPosition = function() return 400, 300 end
+    function addon:IsGuildMaster() return false end
+    function addon:IsTestAdmin() return false end
+    function addon:HasGuildPermission(permission) return authorized and permission == "identity" end
+    function addon:OpenWhisper(name) whispered = name end
+    addon.Identity = {
+        IsPersonalCharacter = function(_, name) return name ~= other.name end,
+        GetMainName = function() return main.name end,
+        IsPersonalBank = function(_, name) return name == alt.name end,
+        GetManagedAssignment = function(_, name) return name == alt.name and {} or nil end,
+    }
+    addon.MemberNotes = {
+        CanView = function() return notesAllowed end,
+        UI = { Open = function(_, name) notes = name end },
+    }
+    StaticPopupDialogs = {}
+    StaticPopup_Show = function(key, _, _, data) cleared = { key = key, target = data.target } end
+    local menu = render.createMemberMenu(parent, function(profile) selected = profile end,
+        { Open = function(_, name) assigned = name end })
+    function menu:GetEffectiveScale() return 2 end
+    memberView.memberMenu = menu
+    mainRow:Fire("OnClick", "RightButton")
+    assert(menu.profile == memberView.memberData[1000],
+        "right-clicking a reused row opens the menu for the visible member")
+    menu:Hide()
+    memberView.memberMenu = nil
+    local function action(label)
+        for _, child in ipairs(menu.children) do
+            if child.kind == "Button" and child.text and child.text:GetText() == label then return child end
+        end
+        error("Missing action " .. label)
+    end
+
+    menu:Open(other)
+    local compactHeight = menu:GetHeight()
+    assert(menu:GetWidth() < 250 and compactHeight < 130 and menu.points[1][4] == 200 and menu.points[1][5] == 150,
+        "the compact menu opens at the cursor with the effective UI scale")
+    assert(not action("Member Notes"):IsShown() and not action("Assign Alt to Main..."):IsShown(),
+        "notes and officer controls stay hidden without access")
+    action("My characters"):Fire("OnClick")
+    assert(menu:GetHeight() > compactHeight and action("Add to my characters"):IsShown()
+        and not action("Remove Alt"):IsShown(), "available character actions expand inside the menu")
+    local lastBottom = -29
+    for _, child in ipairs(menu.children) do
+        if child.kind == "Button" and child.text and child:IsShown() then
+            local top = child.points[1][5]
+            local bottom = top - child:GetHeight()
+            assert(top <= lastBottom and -bottom < menu:GetHeight(), "visible action rows fit without overlap")
+            lastBottom = bottom
+        end
+    end
+    action("My characters"):Fire("OnClick")
+    assert(menu:GetHeight() == compactHeight and not action("Add to my characters"):IsShown())
+    action("View profile"):Fire("OnClick")
+    assert(selected == other and not menu:IsShown() and menu.profile == nil)
+
+    authorized, notesAllowed = true, true
+    menu:Open(alt)
+    assert(not action("Remove Personal Bank Alt"):IsShown(), "each member starts with character actions collapsed")
+    action("My characters"):Fire("OnClick")
+    assert(action("Remove Personal Bank Alt"):IsShown() and action("Remove Alt"):IsShown()
+        and not action("Add to my characters"):IsShown())
+    action("Whisper"):Fire("OnClick")
+    assert(whispered == alt.name and not menu:IsShown())
+    menu:Open(alt)
+    action("Member Notes"):Fire("OnClick")
+    assert(notes == alt.name)
+    menu:Open(alt)
+    action("Assign Alt to Main..."):Fire("OnClick")
+    assert(assigned == alt.name)
+    menu:Open(alt)
+    action("Clear Link"):Fire("OnClick")
+    assert(cleared.key == "IRC_CLEAR_MEMBER_IDENTITY" and cleared.target == alt.name,
+        "clearing an officer-managed link still requires confirmation")
+    menu:Open(main)
+    assert(not action("My characters"):IsShown() and not action("Clear Link"):IsShown(),
+        "a main without a managed assignment omits inapplicable actions")
+    menu:Hide()
+
+    GetCursorPosition, addon.OpenWhisper, addon.Identity, addon.MemberNotes = oldCursor, oldWhisper, oldIdentity, oldNotes
+    addon.HasGuildPermission, addon.IsGuildMaster, addon.IsTestAdmin = oldPermission, oldGuildMaster, oldTestAdmin
+    StaticPopup_Show, StaticPopupDialogs = oldPopup, oldDialogs
+    print("PASS: compact member menu, inline character actions, permission checks, and action targets")
+end
+
+do
+    local records = {
+        { name = "First Main", eventType = "JOIN", text = "First Main joined the guild.", occurredAt = now },
+        { name = "Second Main", eventType = "JOIN", text = "Second Main joined the guild.", occurredAt = now },
+        { name = "Third Main", eventType = "LEAVE", text = "Third Main left the guild.", occurredAt = now - 86400 * 2 },
+    }
+    local getGuildLog, requestHistory = addon.Identity.GetGuildLog, addon.Identity.RequestGuildHistory
+    addon.Identity.GetGuildLog = function() return records end
+    addon.Identity.RequestGuildHistory = function() end
+    local log = { category = "Guild Log", memberRows = {}, raceCards = {}, factionSections = {},
+        scroll = widget("ScrollFrame", parent), scrollContent = widget("Frame", parent),
+        contentTitle = widget("FontString", parent), contentSubtitle = widget("FontString", parent),
+        guildLogSearch = widget("EditBox", parent), memberData = { memberView.memberData[1] } }
+    log.scroll:SetHeight(80)
+    log.scrollContent:SetWidth(675)
+    render.ui.frame = log
+    render.guildLog(log)
+    local layout, first = log.guildLogLayout, log.memberRows[1]
+    assert(layout[1].height == 20 and first:GetHeight() == 24 and first.logTagButton:GetHeight() == 22,
+        "compact log rows, date headings, and click targets fit inside their allocated heights")
+    assert(layout[2].offset == 23 and layout[3].offset == 49 and layout[4].offset == 75
+        and log.scrollContent:GetHeight() == 124, "the compact layout uses the same dimensions for scrolling")
+    log.scroll:SetVerticalScroll(70)
+    log:UpdateGuildLogStickyDate()
+    assert(log.guildLogStickyDate.points[1][5] == -15, "the following date section pushes the compact sticky date out")
+    log.scroll:SetVerticalScroll(0)
+    log.category = "Guild Members"
+    render.ui:RenderMemberRows()
+    assert(log.memberRows[1] == first and first.memberTagBackground:IsShown(), "a row created in the log can display a roster badge")
+    log.category = "Guild Log"
+    render.guildLog(log)
+    assert(not first.memberTagBackground:IsShown() and first.logNameButton.searchText == "First Main",
+        "reusing a roster row in the log clears its badge and keeps the event name action")
+    addon.Identity.GetGuildLog, addon.Identity.RequestGuildHistory = getGuildLog, requestHistory
+    render.ui.frame = memberView
+end
+
 -- Sort only the filtered references. Missing values stay last, alphabetical
 -- ties are stable, and selecting a sort never rewrites the shared roster.
+beforeRosterReads = rosterReads
 local largeMemberRoster = memberView.memberData
 memberView.allMemberData = {
     { name = "Zora", level = 10, class = "MAGE", rankIndex = 2, online = false, lastOnlineDays = 5 },
@@ -783,8 +1054,6 @@ function methods:SetText(value)
     previousSetText(self, value)
     if self.kind == "EditBox" then self:Fire("OnTextChanged", false) end
 end
-local coreFile = assert(io.open("iRC_Core.lua", "r"))
-local coreSource = coreFile:read("*a"); coreFile:close()
 local skinStart = assert(coreSource:find("function iRC:StyleSearchBox", 1, true))
 local skinEnd = assert(coreSource:find("-- Safe values and identity normalization", skinStart, true))
 assert(load("local iRC = ...\n" .. coreSource:sub(skinStart, skinEnd - 1), "@iRC_Core.lua"))(addon)

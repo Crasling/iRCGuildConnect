@@ -46,17 +46,22 @@ function Report:BuildModel(name, member, status, progression)
     local selfFoundReport = (tonumber(member.level) or 0) < 60 and progression == "SELF_FOUND"
     local hasIssue = status and (tonumber(status.tamperAt) or 0) > 0
     local needsReview = status and (status.clean == false or status.cleanDecisionSuperseded == true)
+    local review = status and status.playtimeReview
+    local observation = status and status.playtimeObservation
+    local playtimePending = status and status.playtimeReviewPending
     local model = {
         name = iRC:FormatPlayerName(name),
         title = iRC:Text(selfFoundReport and "SF_REPORT_TITLE" or "GF_REPORT_TITLE"),
-        tone = needsReview and "danger" or status and status.clean == true and "clean" or "neutral",
+        tone = needsReview and "danger" or not playtimePending and status and status.clean == true and "clean" or "neutral",
         badge = iRC:Text(needsReview and "GF_REPORT_REVIEW_REQUIRED"
+            or playtimePending and "GF_REPORT_PLAYED_REVIEW"
             or hasIssue and status.clean == true and "GF_REPORT_REVIEWED_CLEAN"
             or status and status.clean == true and "RL_CLEAN" or "RL_STATUS_UNKNOWN"),
         issueLabel = iRC:Text(hasIssue and (needsReview and "GF_REPORT_CURRENT_ISSUE" or "GF_REPORT_LAST_ISSUE")
             or "GF_REPORT_MONITORING"),
         issue = hasIssue and reason(status.discrepancyReason)
-            or iRC:Text(status and (needsReview and "GF_REPORT_MANUAL_FLAG" or "GF_REPORT_NO_ISSUE") or "GF_REPORT_WAITING"),
+            or iRC:Text(needsReview and "GF_REPORT_MANUAL_FLAG" or playtimePending and "GF_REPORT_PLAYED_REVIEW"
+            or status and "GF_REPORT_NO_ISSUE" or "GF_REPORT_WAITING"),
     }
     model.summary = selfFoundReport and iRC:Text("GF_REPORT_SELF_FOUND",
         not iRC:IsLiveAddonState(member.verification and member.verification.state) and iRC:Text("GF_SELF_FOUND_UNKNOWN")
@@ -97,6 +102,35 @@ function Report:BuildModel(name, member, status, progression)
             lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_SAMPLES", stamp(status.moneyBeforeAt), stamp(status.moneyAfterAt)) .. RESET
         else
             lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_ISSUE_MONEY_UNAVAILABLE") .. RESET
+        end
+    end
+    if review then
+        section("GF_REPORT_PLAYED_SECTION")
+        lines[#lines + 1] = reason(review.kind)
+        lines[#lines + 1] = iRC:Text("GF_REPORT_PLAYED_EXPECTED", duration(review.expected), duration(review.actual))
+        lines[#lines + 1] = iRC:Text("GF_REPORT_PLAYED_UNEXPLAINED", duration(review.actual - review.expected))
+        lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_PLAYED_SAMPLES", stamp(review.referenceAt), stamp(review.at)) .. RESET
+        lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_PLAYED_BASELINE_AGE", duration(review.at - review.referenceAt)) .. RESET
+    end
+    if observation then
+        section("GF_REPORT_PLAYED_OBSERVATION")
+        lines[#lines + 1] = observation.kind == "PLAYED_STALE" and iRC:Text("GF_REPORT_PLAYED_STALE")
+            or iRC:Text("GF_REPORT_PLAYED_DECREASE", duration(observation.expected - observation.actual))
+        lines[#lines + 1] = iRC:Text("GF_REPORT_PLAYED_TOTALS", duration(observation.expected), duration(observation.actual))
+        lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_PLAYED_SAMPLES", stamp(observation.referenceAt), stamp(observation.at)) .. RESET
+        lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_PLAYED_BASELINE_AGE", duration(observation.at - observation.referenceAt)) .. RESET
+    end
+    local auction = status and status.auctionEvidence
+    if auction and (auction.listings or auction.purchases) then
+        section("GF_REPORT_AUCTION_SECTION")
+        for _, name in ipairs({ "listings", "purchases" }) do
+            local sample = auction[name]
+            if sample then
+                local stat = iRC:Text(name == "listings" and "GF_REPORT_AUCTION_LISTINGS" or "GF_REPORT_AUCTION_PURCHASES")
+                lines[#lines + 1] = iRC:Text(sample.after >= sample.before and "GF_REPORT_AUCTION_DELTA"
+                    or "GF_REPORT_AUCTION_ROLLBACK", stat, sample.before, sample.after, sample.after - sample.before)
+                lines[#lines + 1] = GRAY .. iRC:Text("GF_REPORT_AUCTION_SAMPLES", stamp(sample.since), stamp(sample.at)) .. RESET
+            end
         end
     end
     if status then
@@ -142,9 +176,9 @@ function Report:Create(parent)
     frame:SetFrameStrata("FULLSCREEN_DIALOG")
     frame:SetToplevel(true)
     frame:EnableMouse(true)
-    frame:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12 })
-    frame:SetBackdropColor(0.018, 0.015, 0.012, 0.99)
-    frame:SetBackdropBorderColor(0.8, 0.5, 0.16, 1)
+    local colors = iRC.PanelColors
+    iRC:StylePanelSurface(frame, colors.window, colors.edge)
+    local header = iRC:CreatePanelHeader(frame, 36)
     local function text(parentFrame, template, x, y)
         local label = parentFrame:CreateFontString(nil, "OVERLAY", template)
         label:SetPoint("TOPLEFT", x, y)
@@ -153,23 +187,24 @@ function Report:Create(parent)
         label:SetWordWrap(true)
         return label
     end
-    frame.title = text(frame, "GameFontNormal", 20, -17)
+    frame.title = text(header, "GameFontHighlight", 19, -11)
+    frame.title:SetPoint("TOPRIGHT", -42, -11)
+    frame.title:SetTextColor(unpack(colors.text))
     frame.memberName = text(frame, "GameFontNormalHuge", 20, -42)
     frame.memberName:SetTextColor(1, 0.82, 0.4)
     frame.summary = text(frame, "GameFontHighlight", 20, -74)
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 3, 3)
     frame.issue = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     frame.issue:SetPoint("TOPLEFT", 18, -103)
     frame.issue:SetPoint("TOPRIGHT", -18, -103)
     frame.issue:SetHeight(125)
-    frame.issue:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\BUTTONS\\WHITE8X8", edgeSize = 1 })
+    iRC:StylePanelSurface(frame.issue, colors.raised)
     frame.issueLabel = text(frame.issue, "GameFontNormalSmall", 14, -12)
     frame.issueHeading = text(frame.issue, "GameFontNormalLarge", 14, -32)
     frame.issueDetail = text(frame.issue, "GameFontHighlightSmall", 14, -77)
     frame.scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
     frame.scroll:SetPoint("TOPLEFT", 22, -243)
     frame.scroll:SetPoint("BOTTOMRIGHT", -40, 20)
+    iRC:StyleScrollFrame(frame.scroll)
     frame.content = CreateFrame("Frame", nil, frame.scroll)
     frame.scroll:SetScrollChild(frame.content)
     frame.body = text(frame.content, "GameFontHighlight", 0, 0)

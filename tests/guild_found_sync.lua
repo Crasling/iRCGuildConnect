@@ -134,6 +134,54 @@ assert(sync:RelayWitnesses("Officer-Realm"), "authorized officers replay witness
 assert(sent[1] and sent[1].payload:sub(1, 2) == "W:" and sent[1].distribution == "WHISPER",
     "witness history uses its negative-only packet and targets the reviewing officer")
 
+local from = now
+sync:ReceiveRoster("S:Mail Friend,1,1,0", "Mail Friend-Realm")
+assert(not sync:HasMailEligibilityAt("Mail Friend", from - 1, from), "history never authorizes mail before its first verification")
+now = now + 86400
+sync:ReceiveRoster("S:Mail Friend,1,1,0", "Mail Friend-Realm")
+sync:ReconcileMailHistory(db, {}, {})
+assert(sync:HasMailEligibilityAt("Mail Friend", from + 1, now - 1), "departed members retain dated eligibility")
+assert(not sync:HasMailEligibilityAt("Mail Friend", from + 1, now + 1), "departed members receive no eligibility beyond the last proof")
+sync:ReceiveRoster("S:Changed Friend,1,1,0", "Changed Friend-Realm")
+sync:ReconcileMailHistory(db, { ["changed friend"] = true }, { ["changed friend"] = "Player-old" })
+sync:ReconcileMailHistory(db, { ["changed friend"] = true }, { ["changed friend"] = "Player-new" })
+assert(not sync:HasMailEligibilityAt("Changed Friend", now, now), "a replacement character cannot inherit previous mail eligibility")
+
+local available = false
+iRC.GetGuildRosterSnapshot = function() return { { name = "Mail Friend-Realm", online = available } } end
+assert(not sync:RequestMailVerification("Mail Friend-Realm"), "an offline sender is not whispered")
+available, sent = true, {}
+assert(sync:RequestMailVerification("Mail Friend-Realm") and not sync:RequestMailVerification("Mail Friend-Realm"))
+assert(#sent == 1 and sent[1].payload == "Q:" and sent[1].target == "Mail Friend-Realm"
+    and sent[1].distribution == "WHISPER", "a verification request targets the online mail sender and is throttled")
+local originalBroadcast, responseTo = sync.Broadcast, nil
+sync.Broadcast = function(_, target) responseTo = target end
+sync:ReceiveRoster("Q:", "Mail Friend-Realm", "GUILD")
+assert(not responseTo, "a guild-wide packet cannot request personalized verification")
+sync:ReceiveRoster("Q:", "Mail Friend-Realm", "WHISPER")
+assert(responseTo == "Mail Friend-Realm")
+sync.Broadcast = originalBroadcast
+
+sync:ReceiveRoster("S:Evidence,1,1,0", "Evidence-Realm")
+local evidence = table.concat({ "E:Evidence", "PLAYED_GAP", 600, 800, now - 1800, now, 1, 5, now - 1800, now,
+    2, 4, now - 1700, now, "PLAYED_ROLLBACK", 900, 800, now - 90, now }, ",")
+sync:ReceiveRoster(evidence, "Forged-Realm")
+assert(not sync:GetStatus("Evidence").playtimeReview, "only the member may supply their own observations")
+sync:ReceiveRoster(evidence, "Evidence-Realm")
+local reviewed = assert(sync:GetStatus("Evidence"))
+assert(reviewed.playtimeReviewPending and reviewed.playtimeObservation.kind == "PLAYED_ROLLBACK"
+    and reviewed.verified and reviewed.clean and reviewed.tamperAt == 0,
+    "playtime evidence can reach officers without changing effective eligibility")
+assert(reviewed.auctionEvidence.listings.after == 5 and reviewed.auctionEvidence.purchases.before == 2,
+    "both counters keep independent samples")
+sync:ReceiveRoster(evidence:gsub(",1,5,", ",1,9,"), "Evidence-Realm")
+assert(sync:GetStatus("Evidence").auctionEvidence.listings.after == 5, "duplicate timestamps cannot replace evidence")
+function GetNumGuildMembers() return 1 end
+function GetGuildRosterInfo() return "Evidence-Realm", "Member", 5, 60 end
+assert(sync:SetGoldOverride("Evidence", true))
+assert(not sync:GetStatus("Evidence").playtimeReviewPending and sync:GetStatus("Evidence").playtimeReview,
+    "an officer can clear the review badge while retaining the evidence")
+
 db.guildFoundRoster = {}
 for index = 1, 20 do
     local name = string.format("Verylongmembername%02d", index)

@@ -4,7 +4,7 @@ if not iRC or not iRC.MemberNotes then return end
 local Notes, UI = iRC.MemberNotes, {}
 Notes.UI = UI
 local GOLD, RED, GRAY = {1, 0.66, 0.16}, {1, 0.3, 0.22}, {0.65, 0.65, 0.65}
-local BACKDROP = { bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\BUTTONS\\WHITE8X8", edgeSize = 1 }
+local colors = iRC.PanelColors
 
 local function plain(value)
     return (tostring(value or ""):gsub("|", "||"))
@@ -12,12 +12,6 @@ end
 
 local function memberName(value)
     return iRC:FormatInviteContactName(value or "")
-end
-
-local function surface(frame, strong)
-    frame:SetBackdrop(BACKDROP)
-    frame:SetBackdropColor(0.025, 0.022, 0.018, 0.99)
-    frame:SetBackdropBorderColor(strong and 0.66 or 0.30, strong and 0.43 or 0.24, 0.12, 1)
 end
 
 local function label(parent, value, x, y, font)
@@ -28,15 +22,23 @@ local function label(parent, value, x, y, font)
     return result
 end
 
+local function windowHeader(frame, title)
+    iRC:StylePanelSurface(frame, colors.window, colors.edge)
+    local header = iRC:CreatePanelHeader(frame, 38)
+    label(header, title, 17, -11, "GameFontHighlightLarge"):SetTextColor(unpack(colors.text))
+end
+
 local function button(parent, value, width, callback)
     local result = CreateFrame("Button", nil, parent, "BackdropTemplate")
     result:SetSize(width, 26)
-    surface(result)
+    iRC:StylePanelSurface(result, colors.control, colors.controlBorder)
     result.text = label(result, value, 0, 0)
     result.text:ClearAllPoints()
     result.text:SetPoint("CENTER")
-    result.text:SetTextColor(unpack(GOLD))
-    result:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    result.text:SetTextColor(unpack(colors.text))
+    local hover = result:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(result)
+    hover:SetColorTexture(1, 0.78, 0.48, 0.08)
     result:SetScript("OnClick", callback)
     result:HookScript("OnEnable", function(self) self:SetAlpha(1) end)
     result:HookScript("OnDisable", function(self) self:SetAlpha(0.4) end)
@@ -52,14 +54,14 @@ local function setupTextInput(result)
     result:SetBlinkSpeed(0.5)
     result:HookScript("OnMouseDown", function(self) if self:IsEnabled() then self:SetFocus() end end)
     result:HookScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(unpack(GOLD)) end)
-    result:HookScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(0.30, 0.24, 0.12, 1) end)
+    result:HookScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(unpack(colors.controlBorder)) end)
     result:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 end
 
 local function input(parent, width, maximum)
     local result = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
     result:SetSize(width, 26)
-    surface(result)
+    iRC:StylePanelSurface(result, colors.content, colors.controlBorder)
     setupTextInput(result)
     result:SetTextInsets(7, 7, 0, 0)
     result:SetMaxLetters(maximum)
@@ -74,11 +76,7 @@ local function suggestionMenu(parent, edit, choose)
     menu:SetPoint("TOPRIGHT", edit, "BOTTOMRIGHT", 0, -2)
     menu:SetHeight(127)
     menu:SetFrameLevel(parent:GetFrameLevel() + 25)
-    menu:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    menu:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
-    menu:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.85)
+    iRC:StylePanelSurface(menu, colors.raised, colors.edge)
     menu.buttons = {}
     for index = 1, 5 do
         local option = CreateFrame("Button", nil, menu)
@@ -180,11 +178,7 @@ function UI:ShowHistory()
         history:SetFrameStrata("FULLSCREEN_DIALOG")
         history:EnableMouse(true)
         history:SetClampedToScreen(true)
-        surface(history, true)
-        label(history, "Note history", 18, -15, "GameFontNormalLarge")
-        local close = CreateFrame("Button", nil, history, "UIPanelCloseButton")
-        close:SetPoint("TOPRIGHT", 0, 0)
-        close:SetScript("OnClick", function() history:Hide() end)
+        windowHeader(history, "Note history")
         local scroll = CreateFrame("ScrollFrame", nil, history, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", 18, -46)
         scroll:SetPoint("BOTTOMRIGHT", -34, 18)
@@ -257,7 +251,7 @@ function UI:RenderRows()
         if not row then
             row = CreateFrame("Button", nil, frame.list, "BackdropTemplate")
             row:SetHeight(58)
-            surface(row)
+            iRC:StylePanelSurface(row, colors.raised)
             row.name = label(row, "", 9, -6)
             row.name:SetWidth(252)
             row.name:SetWordWrap(false)
@@ -277,7 +271,7 @@ function UI:RenderRows()
         row.name:SetTextColor(unpack(GOLD))
         row.title:SetText(plain(record.title))
         row.status:SetText(status(record) .. " · " .. date("%d %b", record.at))
-        row:SetBackdropBorderColor(unpack(record.strike and record.status == "ACTIVE" and RED or {0.30, 0.24, 0.12}))
+        row:SetBackdropBorderColor(unpack(record.strike and record.status == "ACTIVE" and RED or colors.rule))
         row:Show()
     end
     for slot = math.max(0, visible) + 1, #frame.rows do frame.rows[slot]:Hide() end
@@ -311,7 +305,7 @@ function UI:RefreshIfShown()
     local manage, add = Notes:Can("notesManage"), Notes:Can("notesAdd")
     local editable = frame.selected and manage and frame.selected.status ~= "DELETED" or not frame.selected and (add or manage)
     for _, filter in ipairs(frame.filters) do
-        filter:SetBackdropBorderColor(unpack(filter.filterKey == frame.filter and GOLD or GRAY))
+        iRC:UpdatePanelNavigation(filter, filter.text, filter.filterKey == frame.filter)
     end
     frame.add:SetEnabled(add or manage)
     frame.strike:SetEnabled(manage and editable)
@@ -343,11 +337,7 @@ function UI:Create()
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-    surface(frame, true)
-    label(frame, "Member Notes", 18, -15, "GameFontNormalLarge")
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 0, 0)
-    close:SetScript("OnClick", function() frame:Hide() end)
+    windowHeader(frame, "Member Notes")
     frame:SetScript("OnHide", function()
         if UI.history then UI.history:Hide() end
         if frame.suggestions then frame.suggestions:Hide() end
@@ -370,7 +360,8 @@ function UI:Create()
     frame.filters = {}
     for index, option in ipairs({{"ALL", "All"}, {"NOTES", "Notes"}, {"STRIKES", "Strikes"}, {"REMOVED", "Removed"}}) do
         local filterKey = option[1]
-        local filter = button(frame, option[2], 64, function()
+        local filter = iRC:CreatePanelFilterButton(frame, 64, 26, option[2])
+        filter:SetScript("OnClick", function()
             frame.filter = filterKey
             frame.scroll:SetVerticalScroll(0)
             UI:RefreshIfShown()
@@ -406,7 +397,7 @@ function UI:Create()
     local editor = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     editor:SetPoint("TOPLEFT", 326, -48)
     editor:SetPoint("BOTTOMRIGHT", -18, 16)
-    surface(editor)
+    iRC:StylePanelSurface(editor, colors.raised)
     frame.heading = label(editor, "New member note", 14, -12, "GameFontNormalLarge")
     frame.heading:SetWidth(460)
     frame.heading:SetWordWrap(false)
@@ -429,7 +420,7 @@ function UI:Create()
     frame.body:SetTextInsets(6, 6, 6, 6)
     frame.body:SetMaxLetters(2048)
     if frame.body.SetMaxBytes then frame.body:SetMaxBytes(2048) end
-    surface(frame.body)
+    iRC:StylePanelSurface(frame.body, colors.content, colors.controlBorder)
     bodyScroll:SetScrollChild(frame.body)
     frame.body:SetScript("OnTextChanged", function(self)
         local _, height = self:GetFont()
@@ -470,11 +461,7 @@ function UI:Create()
     frame.suggestions:SetPoint("TOPRIGHT", frame.member, "BOTTOMRIGHT", 0, -2)
     frame.suggestions:SetHeight(127)
     frame.suggestions:SetFrameLevel(editor:GetFrameLevel() + 15)
-    frame.suggestions:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    frame.suggestions:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
-    frame.suggestions:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.85)
+    iRC:StylePanelSurface(frame.suggestions, colors.raised, colors.edge)
     frame.suggestions.buttons = {}
     for index = 1, 5 do
         local suggestion = CreateFrame("Button", nil, frame.suggestions)

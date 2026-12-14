@@ -79,6 +79,20 @@ assert(model.tone == "neutral" and model.issue:find("No verification report", 1,
 model = report:BuildModel("Crasling Vaelanar", member, status, "SELF_FOUND")
 assert(model.title == addon.L.SF_REPORT_TITLE and model.summary:find(addon.L.GF_SELF_FOUND_ACTIVE, 1, true))
 
+local advisoryModel = report:BuildModel("Crasling Vaelanar", member, {
+    verified = true, clean = true, playtimeReviewPending = true,
+    playtimeReview = { kind = "PLAYED_GAP", expected = 600, actual = 780, referenceAt = 1799998200, at = 1800000000 },
+    playtimeObservation = { kind = "PLAYED_STALE", expected = 780, actual = 900, referenceAt = 1800000000, at = 1800001000 },
+    auctionEvidence = { listings = { before = 1, after = 4, since = 1799998200, at = 1800000000 } },
+}, "GUILD_FOUND")
+assert(advisoryModel.tone == "neutral" and advisoryModel.badge == addon.L.GF_REPORT_PLAYED_REVIEW
+    and advisoryModel.issue == addon.L.GF_REPORT_PLAYED_REVIEW)
+assert(advisoryModel.details:find("0h 10m 0s", 1, true) and advisoryModel.details:find("0h 13m 0s", 1, true)
+    and advisoryModel.details:find("0h 30m 0s", 1, true)
+    and advisoryModel.details:find(addon.L.GF_REPORT_PLAYED_STALE, 1, true)
+    and advisoryModel.details:find("Auctions listed: 1 → 4 (+3", 1, true)
+    and advisoryModel.details:find("First sample:", 1, true), "the report separates playtime evidence and dated auction counters")
+
 local methods = {}
 local function widget(parent)
     return setmetatable({ parent = parent }, { __index = function(_, key)
@@ -87,6 +101,8 @@ local function widget(parent)
 end
 function CreateFrame(_, _, parent) return widget(parent) end
 function methods:CreateFontString() return widget(self) end
+methods.CreateTexture = methods.CreateFontString
+methods.CreateLine = methods.CreateFontString
 function methods:SetSize(width, height) self.width, self.height = width, height end
 function methods:EnableMouse(value) self.mouseEnabled = value end
 function methods:SetWidth(width) self.width = width end
@@ -101,6 +117,12 @@ function methods:Hide() self.shown = false end
 function methods:Show() self.shown = true end
 function methods:Raise() end
 UIParent = widget()
+local core = assert(io.open("iRC_Core.lua"))
+local coreSource = core:read("*a"); core:close()
+local paletteStart = assert(coreSource:find("local PANEL_BACKDROP", 1, true))
+local paletteEnd = assert(coreSource:find("function iRC:StyleScrollFrame", paletteStart, true))
+assert(load("local iRC = ...\n" .. coreSource:sub(paletteStart, paletteEnd - 1), "shared panel style"))(addon)
+function addon:StyleScrollFrame() end
 local frame = report:Create(UIParent)
 assert(frame.mouseEnabled == true, "the report consumes clicks and hover instead of exposing controls underneath")
 report:Show(frame, "Crasling Vaelanar", member, status, "GUILD_FOUND")

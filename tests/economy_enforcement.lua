@@ -537,5 +537,66 @@ GetInboxHeaderInfo = function() return inboxHeader(2) end
 enforcement:UpdateInboxRestriction()
 assert(InboxFrame.OpenAllMail.active, "Open All becomes available once the actual verified sender returns")
 GetInboxHeaderInfo = inboxHeader
+
+local rosterReady, freshVerification, refreshes, requests = false, false, 0, 0
+local pendingTimers = {}
+C_Timer = { After = function(delay, callback) pendingTimers[delay] = callback end }
+iRC.IsGuildRosterReady = function() return rosterReady end
+iRC.RefreshGuildRoster = function() refreshes = refreshes + 1 end
+iRC.RaceLockedSync.RequestMailVerification = function(_, name)
+    assert(name == "Guildie")
+    requests = requests + 1
+    return true
+end
+iRC.GetGuildFoundTradeStatus = function(_, name)
+    if name == "Guildie" and freshVerification then return true end
+    if name == "Guildie" then return false, "No saved verification", "NO_SAVED_VERIFICATION" end
+    return false, "Sender outside this guild", "OUTSIDE_GUILD"
+end
+completedInbox[1], OpenMailFrame.openMailID = nil, 1
+beforeNotices, beforeAudits = #notices, #audits
+eventFrame.OnEvent(nil, "MAIL_SHOW")
+assert(not OpenMailAttachmentButton1.active and not InboxFrame.OpenAllMail.active
+    and refreshes == 1 and #audits == beforeAudits and #notices == beforeNotices + 1
+    and notices[#notices]:find("GUILD_FOUND_INBOX_PENDING_ROSTER", 1, true),
+    "an unavailable roster waits with every pickup control locked and no incident")
+rosterReady = true
+enforcement:OnGuildRosterRefreshed()
+assert(not OpenMailAttachmentButton1.active and #audits == beforeAudits + 1
+    and notices[#notices]:find("Sender outside this guild", 1, true),
+    "an authoritative roster can resolve the wait to a specific denial")
+OpenMailFrame.openMailID = 2
+beforeNotices, beforeAudits = #notices, #audits
+enforcement:UpdateInboxRestriction()
+enforcement:UpdateInboxRestriction()
+assert(not OpenMailMoneyButton.active and requests == 1 and #audits == beforeAudits
+    and #notices == beforeNotices + 1 and notices[#notices]:find("GUILD_FOUND_INBOX_PENDING_SENDER", 1, true),
+    "a missing saved verification sends one request and keeps the selected mail locked while waiting")
+freshVerification = true
+enforcement:UpdateInboxRestriction()
+assert(OpenMailMoneyButton.active and #audits == beforeAudits, "a verified reply enables the money button")
+eventFrame.OnEvent(nil, "MAIL_CLOSED")
+freshVerification = false
+eventFrame.OnEvent(nil, "MAIL_SHOW")
+assert(not OpenMailMoneyButton.active and requests == 2)
+pendingTimers[8]()
+assert(not OpenMailMoneyButton.active and #audits == beforeAudits + 1
+    and notices[#notices]:find("No saved verification", 1, true),
+    "an unanswered verification times out with a specific denial")
+
+local expiryDays, returnedMail, approvedEarliest = 29.5, false, time() - 13 * 3600
+GetInboxHeaderInfo = function() return 1, nil, "Departed Guildie", nil, 0, 0, expiryDays, 1, nil, returnedMail, nil, true end
+iRC.RaceLockedSync.HasMailEligibilityAt = function() end
+iRC.GetGuildFoundTradeStatus = function(_, _, _, earliest, latest)
+    if earliest and earliest >= approvedEarliest and latest <= time() - 10 * 3600 then return true end
+    return false, "Sender outside this guild", "OUTSIDE_GUILD"
+end
+assert(enforcement:IsInboxMailRestricted(1), "history must cover the whole send window")
+approvedEarliest = time() - 14 * 3600
+assert(not enforcement:IsInboxMailRestricted(1), "dated verification can approve mail from a departed member")
+returnedMail = true
+assert(enforcement:IsInboxMailRestricted(1), "returned deliveries need a current verification")
+returnedMail, expiryDays = false, nil
+assert(enforcement:IsInboxMailRestricted(1), "unavailable mail expiry cannot grant historical eligibility")
 print("PASS: completed guild-mail pickups stay quiet in either event order; pending mail stays disabled and real bypass evidence remains")
 print("Guild Found economy enforcement tests passed.")

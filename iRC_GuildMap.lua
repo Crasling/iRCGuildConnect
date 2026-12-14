@@ -5,10 +5,14 @@ if not iRC then return end
 -- Guild world-map pins and layer discovery
 --
 -- Positions use guild addon messages. Estimated layer names use the shared
--- server/instance/map reference; NPC ZoneUID is kept only for diagnostics.
+-- server/instance/map reference where sharing is supported. Forever has a
+-- separate local reading that never enters the shared registry.
 
 local GuildMap = { positions = {}, pins = {}, pool = {} }
 iRC.GuildMap = GuildMap
+local foreverReader = iRC.LocalLayerReader
+local foreverActions = iRC.LayerPanelActions
+local layerPanelAvailable = foreverReader ~= nil or not iRC.LayerDetectionUnavailable
 
 local POSITION_VERSION = "1"
 local MAP_LAYER_VERSION = "2"
@@ -31,11 +35,11 @@ local LAYER_ASSIGNMENT_WAIT = 1.5
 local LAYERSWAP_DEDUP_WINDOW = 2
 local LAYERSWAP_BURST_WINDOW = 10
 local LAYERSWAP_BURST_LIMIT = 20
-local LAYER_PANEL_WIDTH = 112
+local LAYER_PANEL_WIDTH = foreverReader and 142 or 112
 local LAYER_PANEL_HEIGHT = 36
 local initialized, mapInitialized, mapInitializationArmed, mapInitializationPending, positionSendPending
 local mapTicker
-local layerPanelTicker
+local layerPanelTicker, layerStatusRefreshAt
 local pinMenu
 
 -- Layer observation and persistent registry --------------------------------
@@ -111,6 +115,17 @@ local function layerGroupUnitName(unit)
     return readable and type(name) == "string" and name ~= "" and name or nil
 end
 
+function GuildMap:HasLayerSwapInviter(key)
+    if safeGroupValue(IsInRaid) ~= false then return false end
+    local count = safeGroupValue(GetNumSubgroupMembers)
+    if type(count) ~= "number" then return false end
+    for index = 1, count do
+        local name = layerGroupUnitName("party" .. index)
+        if name and iRC:NormalizeName(name) == key then return true end
+    end
+    return false
+end
+
 function GuildMap:RefreshLayerGroup()
     if layerGroupUpdateDeferred then return false end
     -- Membership is read outside combat and cached for receive-side trust.
@@ -137,23 +152,25 @@ function GuildMap:RefreshLayerGroup()
         return false
     end
     count = math.min(inRaid and 40 or 4, math.floor(count))
-    local members, keys = {}, {}
+    local members, keys, units = {}, {}, {}
     if count > 0 then
         for index = 1, count do
-            local name = layerGroupUnitName((inRaid and "raid" or "party") .. index)
+            local unit = (inRaid and "raid" or "party") .. index
+            local name = layerGroupUnitName(unit)
             local key = name and iRC:NormalizeName(name)
             if not key or key == "" then
                 layerGroup.valid, layerGroupRefreshPending = false, true
                 return false
             end
             if not members[key] then members[key], keys[#keys + 1] = true, key end
+            units[key] = unit
         end
     end
     table.sort(keys)
     local distribution = count > 0 and (inRaid and "RAID" or "PARTY") or nil
     local signature = tostring(distribution) .. ":" .. table.concat(keys, ",")
     local changed = signature ~= layerGroup.signature
-    layerGroup = { members = members, distribution = distribution, signature = signature, valid = true }
+    layerGroup = { members = members, units = units, distribution = distribution, signature = signature, valid = true }
     layerGroupRefreshPending = false
     if changed and distribution then layerGroupQueryPending = true end
     return true
@@ -226,6 +243,79 @@ end
 
 local function currentPlayerMapId()
     return zoneMapIdForUnit("player")
+end
+
+local function layerComparisonMapId()
+    if not foreverActions or layerScanBlockedByCombat() or iRC:IsChatMessagingLocked()
+        or safeGroupValue(IsInInstance) ~= false then return nil end
+    return currentPlayerMapId()
+end
+
+local function visibleLayerPeerName(unit, mapId)
+    if safeGroupValue(UnitIsPlayer, unit) ~= true or safeGroupValue(UnitIsVisible, unit) ~= true
+        or safeGroupValue(UnitIsUnit, unit, "player") == true
+        or safeGroupValue(UnitIsFriend, "player", unit) ~= true then return nil end
+    local attackable, attackReadable = safeGroupValue(UnitCanAttack, "player", unit)
+    if not attackReadable or attackable then return nil end
+    local phase, readable = safeGroupValue(UnitPhaseReason, unit)
+    if not readable or phase ~= nil then return nil end
+    local unitMap = zoneMapIdForUnit(unit)
+    if unitMap and unitMap ~= mapId then return nil end
+    return layerGroupUnitName(unit)
+end
+
+local function namePlateUnit(plate)
+    return plate.namePlateUnitToken
+end
+
+local layerPeerUnits = { "mouseover", "target", "softfriend", "focus" }
+local function canSeeLayerPeer(sender, mapId)
+    local key = iRC:NormalizeName(sender)
+    if key == "" then return false end
+    for _, unit in ipairs(layerPeerUnits) do
+        local name = visibleLayerPeerName(unit, mapId)
+        if name and iRC:NormalizeName(name) == key then return true end
+    end
+    local plates = safeGroupValue(C_NamePlate and C_NamePlate.GetNamePlates)
+    if type(plates) ~= "table" then return false end
+    for _, plate in ipairs(plates) do
+        local unit = safeGroupValue(namePlateUnit, plate)
+        local name = unit and visibleLayerPeerName(unit, mapId)
+        if name and iRC:NormalizeName(name) == key then return true end
+    end
+    return false
+end
+
+function GuildMap:GetLayerHoverPeer(unit)
+    if iRC:GetSettings().showLayerPanel ~= true or safeGroupValue(UnitIsPlayer, unit) ~= true then return nil end
+    local mapId = layerComparisonMapId()
+    if mapId then return mapId, visibleLayerPeerName(unit, mapId) end
+end
+
+function GuildMap:GetLayerComparisonContext(sender, distribution)
+    if distribution ~= "WHISPER" and (not layerGroup.valid or not layerGroup.distribution) then return nil end
+    local mapId = layerComparisonMapId()
+    if not mapId then return nil end
+    if distribution == "WHISPER" then
+        if iRC:GetSettings().showLayerPanel == true and canSeeLayerPeer(sender, mapId) then
+            return mapId, distribution
+        end
+        return nil
+    end
+    if safeGroupValue(UnitInPartyShard, "player") ~= true then return nil end
+    if sender then
+        local key = iRC:NormalizeName(sender)
+        local unit = layerGroup.units[key]
+        if not unit or safeGroupValue(UnitIsVisible, unit) ~= true
+            or safeGroupValue(UnitInPartyShard, unit) ~= true then return nil end
+        local name = layerGroupUnitName(unit)
+        if not name or iRC:NormalizeName(name) ~= key then return nil end
+        local phase, readable = safeGroupValue(UnitPhaseReason, unit)
+        if not readable or phase ~= nil then return nil end
+        local unitMap = zoneMapIdForUnit(unit)
+        if unitMap and unitMap ~= mapId then return nil end
+    end
+    return mapId, layerGroup.distribution
 end
 
 local function unitBelongsToZoneMap(unit, mapId)
@@ -492,6 +582,13 @@ local function saveLayerPanelPosition()
     settings.layerPanelY = math.floor((tonumber(y) or -90) + 0.5)
 end
 
+local function localLayerPresentation(mapID)
+    local phase, _, changedUntil = foreverReader:GetStatus(mapID, GetTime())
+    local label = phase == "current" and "LAYER_LOCAL_CURRENT"
+        or phase == "new" and "LAYER_LOCAL_CHANGED" or "LAYER_LOCAL_DETECTING"
+    return iRC:Text(label), phase, changedUntil
+end
+
 local function initializeLayerPanel()
     if layerPanel then return end
     local settings = iRC:GetSettings()
@@ -504,22 +601,19 @@ local function initializeLayerPanel()
     layerPanel:SetMovable(true)
     layerPanel:EnableMouse(true)
     layerPanel:RegisterForDrag("LeftButton")
-    layerPanel:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeSize = 1,
-        insets = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
-    layerPanel:SetBackdropColor(0.018, 0.016, 0.012, 0.88)
-    layerPanel:SetBackdropBorderColor(0.55, 0.38, 0.16, 0.8)
-    layerPanel.value = layerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local colors = iRC.PanelColors
+    iRC:StylePanelSurface(layerPanel, colors.window, colors.edge)
+    layerPanel:SetBackdropColor(colors.window[1], colors.window[2], colors.window[3], 0.88)
+    layerPanel.value = layerPanel:CreateFontString(nil, "OVERLAY",
+        foreverReader and "GameFontNormalSmall" or "GameFontNormalLarge")
     layerPanel.value:SetJustifyH("CENTER")
     layerPanel.value:SetJustifyV("MIDDLE")
     layerPanel.value:SetWordWrap(false)
-    layerPanel.value:SetText("Layer --")
+    layerPanel.value:SetText(foreverReader and iRC:Text("LAYER_LOCAL_DETECTING") or "Layer --")
     layerPanel.value:SetTextColor(0.72, 0.72, 0.72)
     layerPanel.value:SetShadowColor(0, 0, 0, 0.9)
     local valueFont = GameFontNormalLarge and GameFontNormalLarge:GetFont()
+    local fontSize = foreverReader and 14 or 18
 
     local resize
     local function applyPanelScale(scale)
@@ -530,7 +624,7 @@ local function initializeLayerPanel()
         layerPanel.value:SetPoint("CENTER", layerPanel, "CENTER", 0, 0)
         layerPanel.value:SetSize((LAYER_PANEL_WIDTH - 20) * scale, 26 * scale)
         layerPanel.value:SetShadowOffset(scale, -scale)
-        if valueFont then layerPanel.value:SetFont(valueFont, 18 * scale, "") end
+        if valueFont then layerPanel.value:SetFont(valueFont, fontSize * scale, "") end
         if resize then
             resize:SetSize(12 * scale, 12 * scale)
             resize:ClearAllPoints()
@@ -582,61 +676,138 @@ local function initializeLayerPanel()
         if locked then resize.dragging = nil end
     end
     layerPanel:SetScript("OnDragStart", function(self)
-        if settings.layerPanelLocked ~= true then self:StartMoving() end
+        if settings.layerPanelLocked ~= true then
+            self.layerDragged = true
+            self:StartMoving()
+        end
     end)
     layerPanel:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         saveLayerPanelPosition()
     end)
-    layerPanel:SetScript("OnEnter", function(self)
+    local function addTooltipSection(tooltip, key)
+        tooltip:AddLine(" ")
+        tooltip:AddLine(iRC:Text(key), 1, 0.82, 0.35)
+    end
+    local swapTooltipTicker
+    local function stopSwapTooltipTicker()
+        if not swapTooltipTicker then return end
+        swapTooltipTicker:Cancel()
+        swapTooltipTicker = nil
+    end
+    local function showLayerTooltip(self)
         self:SetBackdropBorderColor(0.9, 0.65, 0.25, 1)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Estimated Zone Layer")
-        local layer = GuildMap:GetLocalLayer()
-        if layer then
-            GameTooltip:AddLine("Estimated Layer " .. tostring(layer.number) .. " in this zone.", 1, 0.82, 0.35)
-            GameTooltip:AddLine("World reference: " .. tostring(layer.identityKey), 0.78, 0.78, 0.78)
-            GameTooltip:AddLine("Estimated from shared world data. Separate layers may share this reference.", 1, 0.82, 0.35, true)
-            if layer.provisional then
-                GameTooltip:AddLine("Local estimate. No other client has confirmed this number yet.", 1, 0.82, 0.35, true)
+        local tooltip = GameTooltip
+        if not tooltip then return end
+        tooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        local swapCooldown
+        if foreverReader then
+            local mapID = currentPlayerMapId()
+            local label, phase = localLayerPresentation(mapID)
+            tooltip:SetText(label)
+            if phase == "waiting" then
+                tooltip:AddLine(iRC:Text("LAYER_LOCAL_WAITING_DESC"), 0.78, 0.78, 0.78, true)
+            elseif phase == "transfer" then
+                tooltip:AddLine(iRC:Text("LAYER_LOCAL_TRANSFER_DESC"), 0.78, 0.78, 0.78, true)
+            else
+                local reading = foreverReader:GetReading(mapID)
+                local description = reading and reading.peerConfirmed and "LAYER_LOCAL_MATCHED_DESC" or "LAYER_LOCAL_READING_DESC"
+                tooltip:AddLine(iRC:Text(description), 0.78, 0.78, 0.78, true)
+                if reading and reading.entry.references and next(reading.entry.references) then
+                    local references = {}
+                    for reference in pairs(reading.entry.references) do references[#references + 1] = reference end
+                    table.sort(references)
+                    addTooltipSection(tooltip, "LAYER_WORLD_DATA_HEADER")
+                    tooltip:AddLine(table.concat(references, ", "), 1, 1, 1, true)
+                    tooltip:AddLine(iRC:Text("LAYER_WORLD_COMPARE_COMMAND"), 0.78, 0.78, 0.78, true)
+                end
             end
-            local rows = iRC.LayerRegistry and iRC.LayerRegistry:Export(layer.serverId, layer.mapId) or {}
-            local count = #rows
-            if count > 0 then
-                GameTooltip:AddLine("World references observed in this zone: " .. tostring(count), 0.68, 0.68, 0.68)
+            if foreverActions then
+                addTooltipSection(tooltip, "LAYER_SWAP_TOOLTIP_HEADER")
+                local compatible
+                compatible, swapCooldown = foreverActions:GetSwapAvailability(mapID)
+                if swapCooldown then
+                    tooltip:AddLine(swapCooldown, 1, 0.82, 0.35, true)
+                elseif compatible then
+                    tooltip:AddLine(iRC:Text("LAYER_SWAP_CLICK"), 1, 1, 1, true)
+                    tooltip:AddLine(iRC:Text("LAYER_SWAP_AUTOMATION_DESC"), 0.78, 0.78, 0.78, true)
+                else
+                    tooltip:AddLine(iRC:Text("LAYER_SWAP_REQUIRES_ADDON"), 0.78, 0.78, 0.78, true)
+                end
+                addTooltipSection(tooltip, "LAYER_LOCAL_COMPARE_HEADER")
+                tooltip:AddLine(iRC:Text("LAYER_LOCAL_COMPARE_DESC"), 1, 1, 1, true)
+                tooltip:AddLine(iRC:Text("LAYER_LOCAL_COMPARE_GROUP"), 0.78, 0.78, 0.78, true)
             end
-        elseif pendingLocalLayer then
-            GameTooltip:AddLine(pendingLocalLayer.waitingForCombat
-                and "Layer detection is paused until combat ends."
-                or (pendingLocalLayer.waitingForChannel
-                    and "Waiting for layer sharing to become available."
-                    or "Checking other clients for this zone's existing layer number."), 1, 0.82, 0.35, true)
-        elseif layerTransitioning then
-            GameTooltip:AddLine("Layer transfer detected. Waiting for fresh nearby NPC evidence.", 1, 0.82, 0.35, true)
         else
-            GameTooltip:AddLine("Waiting to detect your current layer in this zone.", 0.72, 0.72, 0.72, true)
+            local layer = GuildMap:GetLocalLayer()
+            tooltip:SetText(layer and ("Estimated Layer %d"):format(layer.number) or "Estimated Zone Layer")
+            if layer then
+                tooltip:AddLine(layer.provisional and "Local estimate. Waiting for confirmation."
+                    or "Estimated from shared world data.", 0.78, 0.78, 0.78, true)
+                addTooltipSection(tooltip, "LAYER_WORLD_DATA_HEADER")
+                tooltip:AddLine("World reference: " .. tostring(layer.identityKey), 1, 1, 1)
+                tooltip:AddLine("Separate layers can share this reference.", 0.78, 0.78, 0.78, true)
+                local rows = iRC.LayerRegistry and iRC.LayerRegistry:Export(layer.serverId, layer.mapId) or {}
+                if #rows > 0 then
+                    tooltip:AddLine("World references observed in this zone: " .. #rows, 0.78, 0.78, 0.78)
+                end
+            elseif pendingLocalLayer then
+                tooltip:AddLine(pendingLocalLayer.waitingForCombat and "Layer detection resumes after combat."
+                    or pendingLocalLayer.waitingForChannel and "Waiting for layer sharing."
+                    or "Checking this zone's layer number with other iRC players.", 0.78, 0.78, 0.78, true)
+            else
+                tooltip:AddLine(layerTransitioning and iRC:Text("LAYER_LOCAL_TRANSFER_DESC")
+                    or iRC:Text("LAYER_LOCAL_WAITING_DESC"), 0.78, 0.78, 0.78, true)
+            end
         end
-        GameTooltip:AddLine(" ")
-        if settings.layerPanelLocked == true then
-            GameTooltip:AddLine("Panel locked. Right-click to unlock it.", 1, 0.82, 0.35, true)
+
+        addTooltipSection(tooltip, "LAYER_PANEL_CONTROLS_HEADER")
+        local locked = settings.layerPanelLocked == true
+        tooltip:AddLine(iRC:Text(locked and "LAYER_PANEL_UNLOCK" or "LAYER_PANEL_LOCK"), 1, 1, 1, true)
+        if not locked then
+            tooltip:AddLine(iRC:Text("LAYER_PANEL_MOVE_RESIZE"), 1, 1, 1, true)
+        end
+        tooltip:AddLine(iRC:Text("LAYER_PANEL_VISIBILITY"), 0.78, 0.78, 0.78, true)
+        tooltip:Show()
+        if swapCooldown and C_Timer and C_Timer.NewTicker and tooltip.IsOwned then
+            if not swapTooltipTicker then
+                swapTooltipTicker = C_Timer.NewTicker(1, function()
+                    if self:IsShown() and GameTooltip and GameTooltip:IsOwned(self) then
+                        showLayerTooltip(self)
+                    else
+                        stopSwapTooltipTicker()
+                    end
+                end)
+            end
         else
-            GameTooltip:AddLine("Drag the panel to move it or drag the corner to resize it.", 1, 0.82, 0.35, true)
-            GameTooltip:AddLine("Right-click to lock the panel.", 1, 0.82, 0.35, true)
+            stopSwapTooltipTicker()
         end
-        GameTooltip:AddLine("Visibility is controlled in Personal Settings.", 0.72, 0.72, 0.72, true)
-        GameTooltip:Show()
+    end
+    layerPanel.RefreshLayerTooltip = showLayerTooltip
+    layerPanel:SetScript("OnEnter", function(self)
+        if foreverActions then foreverActions:Compare() end
+        showLayerTooltip(self)
     end)
     layerPanel:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(0.55, 0.38, 0.16, 0.8)
+        stopSwapTooltipTicker()
+        self:SetBackdropBorderColor(unpack(colors.edge))
         if GameTooltip then GameTooltip:Hide() end
     end)
-    layerPanel:SetScript("OnMouseUp", function(_, button)
+    layerPanel:SetScript("OnMouseDown", function(self, button)
+        if button == "LeftButton" then self.layerLeftPressed, self.layerDragged = true, false end
+    end)
+    layerPanel:SetScript("OnMouseUp", function(self, button)
         if button == "RightButton" then
             settings.layerPanelLocked = settings.layerPanelLocked ~= true
             updateLockState()
             iRC:Print(settings.layerPanelLocked and "Layer panel locked." or "Layer panel unlocked.")
             if GameTooltip then GameTooltip:Hide() end
+        elseif button == "LeftButton" then
+            local clicked = self.layerLeftPressed and not self.layerDragged
+            self.layerLeftPressed = nil
+            if foreverActions and clicked and (not self.IsMouseOver or self:IsMouseOver()) then
+                foreverActions:RequestSwap(currentPlayerMapId())
+            end
         end
     end)
     updateLockState()
@@ -661,14 +832,74 @@ function GuildMap:GetLocalLayer()
     return localLayer
 end
 
+function GuildMap:PrintWorldReferences()
+    local mapID = currentPlayerMapId()
+    local rows = foreverReader and mapID and foreverReader:GetLayerReferenceRows(mapID, GetTime())
+    if not rows or #rows == 0 then
+        iRC:Print(iRC:Text("LAYER_WORLD_NO_REFERENCES"))
+        return
+    end
+    iRC:Print(iRC:Text("LAYER_WORLD_REFERENCES_ZONE"))
+    for _, row in ipairs(rows) do
+        local references = {}
+        for _, reference in ipairs(row.references) do
+            local text = reference.world
+            if #reference.layerSwapIds > 0 then
+                text = iRC:Text("LAYER_WORLD_REFERENCE_WITH_SWAP", text, table.concat(reference.layerSwapIds, ", "))
+            end
+            references[#references + 1] = text
+        end
+        local line = iRC:Text("LAYER_WORLD_REFERENCE_LINE", row.number, table.concat(references, ", "))
+        local matches = {}
+        for _, other in ipairs(rows) do
+            if row.matches[other.number] then
+                matches[#matches + 1] = iRC:Text("LAYER_LOCAL_LABEL", other.number)
+            end
+        end
+        if #matches > 0 then line = line .. iRC:Text("LAYER_WORLD_POSSIBLE_MATCH", table.concat(matches, ", ")) end
+        iRC:Print(line)
+    end
+    iRC:Print(iRC:Text("LAYER_WORLD_REFERENCE_LIMIT"))
+end
+
 local function shouldShowLayerPanel()
     if iRC:GetSettings().showLayerPanel ~= true then return false end
-    local insideInstance = IsInInstance and IsInInstance()
-    return insideInstance ~= true
+    local insideInstance, readable = safeGroupValue(IsInInstance)
+    return not IsInInstance or (readable and insideInstance ~= true)
 end
 
 function GuildMap:UpdateLocalLayerDisplay()
-    if iRC.LayerDetectionUnavailable then return end
+    if not layerPanelAvailable then return end
+    if foreverReader then
+        local visible = shouldShowLayerPanel()
+        local value, phase, changedUntil
+        if visible then value, phase, changedUntil = localLayerPresentation(currentPlayerMapId()) end
+        if changedUntil ~= layerStatusRefreshAt then
+            layerStatusRefreshAt = changedUntil
+            if changedUntil and C_Timer and C_Timer.After then
+                C_Timer.After(math.max(0, changedUntil - GetTime()), function()
+                    if layerStatusRefreshAt ~= changedUntil then return end
+                    layerStatusRefreshAt = nil
+                    self:UpdateLocalLayerDisplay()
+                end)
+            end
+        end
+        for _, text in pairs({ mapControls and mapControls.layerLabel, layerPanel and layerPanel.value }) do
+            if visible then
+                text:SetText(value)
+                if phase == "waiting" or phase == "transfer" then text:SetTextColor(0.72, 0.72, 0.72)
+                else text:SetTextColor(1, 0.82, 0.35) end
+            end
+        end
+        if mapControls and mapControls.layerLabel then mapControls.layerLabel:SetShown(visible) end
+        if layerPanel then
+            layerPanel:SetShown(visible)
+            if visible and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(layerPanel) then
+                layerPanel:RefreshLayerTooltip()
+            end
+        end
+        return
+    end
     local layer = self:GetLocalLayer()
     if mapControls and mapControls.layerLabel then
         mapControls.layerLabel:SetShown(shouldShowLayerPanel())
@@ -813,19 +1044,51 @@ local function beginLocalLayerAssignment(candidate)
     return true
 end
 
-function GuildMap:ObserveLocalLayer(unit, source)
-    if iRC.LayerDetectionUnavailable then return false end
-    if type(unit) ~= "string" or not UnitGUID then return false end
-    if iRC.IsForeverClient and not iRC:IsForeverClient() then return false end
-    if layerScanBlockedByCombat() then return false end
+local function readLayerGuid(unit)
+    if iRC:IsSecretValue(unit) or type(unit) ~= "string" then return nil end
     -- A summoned pet can keep the GUID layer identity from where it was
     -- created even after following its owner elsewhere. Never use a
     -- player-controlled unit as evidence for the player's current layer.
     if UnitPlayerControlled then
-        local checked, controlled = pcall(UnitPlayerControlled, unit)
-        if not checked or iRC:IsSecretValue(controlled) or controlled then return false end
+        local controlled, readable = safeGroupValue(UnitPlayerControlled, unit)
+        if not readable or controlled then return nil end
     end
-    local guid = safeUnitGuid(unit)
+    return safeUnitGuid(unit)
+end
+
+local function canReadForeverLayer()
+    if layerScanBlockedByCombat() or not shouldShowLayerPanel() then return false end
+    if not UnitOnTaxi then return true end
+    local onTaxi, readable = safeGroupValue(UnitOnTaxi, "player")
+    return readable and not onTaxi
+end
+
+local function observeForeverLayer(unit, mapId, now)
+    local guid = readLayerGuid(unit)
+    local zoneUID, serverId, instanceId = parseWorldLayerGuid(guid)
+    if not serverId then return false end
+    local unitMap = zoneMapIdForUnit(unit)
+    if unitMap and unitMap ~= mapId then return false end
+    local reference = serverId .. "-" .. instanceId .. "-" .. mapId
+    return foreverReader:Observe(mapId, guid, serverId, now, reference, getLayerSwapId(serverId, zoneUID))
+end
+
+function GuildMap:ObserveLocalLayer(unit, source)
+    if foreverReader then
+        local now = GetTime()
+        if not foreverReader:NeedsEvidence(now) or not canReadForeverLayer() then return false end
+        local mapId = currentPlayerMapId()
+        if not mapId then return false end
+        if foreverReader:Reset(mapId, now, "zone") then self:UpdateLocalLayerDisplay() end
+        if observeForeverLayer(unit, mapId, now) then
+            self:UpdateLocalLayerDisplay()
+            return true
+        end
+        return false
+    end
+    if iRC.LayerDetectionUnavailable or layerScanBlockedByCombat() then return false end
+    if iRC.IsForeverClient and not iRC:IsForeverClient() then return false end
+    local guid = readLayerGuid(unit)
     if not guid then return false end
     local zoneUID, serverId, instanceId, unitType = parseWorldLayerGuid(guid)
     if not zoneUID then return false end
@@ -895,7 +1158,32 @@ function GuildMap:ObserveLocalLayer(unit, source)
     return started == true
 end
 
+local foreverScanUnits = { "target", "mouseover", "softinteract", "softfriend", "softenemy", "npc" }
+
+local function scanForeverLayer(mapId, now)
+    for _, unit in ipairs(foreverScanUnits) do
+        if observeForeverLayer(unit, mapId, now) then return true end
+    end
+    local plates, readable = safeGroupValue(C_NamePlate and C_NamePlate.GetNamePlates)
+    if not readable or type(plates) ~= "table" then return false end
+    for _, plate in ipairs(plates) do
+        local unit = safeGroupValue(namePlateUnit, plate)
+        if unit and observeForeverLayer(unit, mapId, now) then return true end
+    end
+    return false
+end
+
 function GuildMap:RefreshLocalLayerEvidence()
+    if foreverReader then
+        local now = GetTime()
+        if not canReadForeverLayer() then return false end
+        local mapId = currentPlayerMapId()
+        if not mapId then return false end
+        if foreverReader:Reset(mapId, now, "zone") then self:UpdateLocalLayerDisplay() end
+        if not foreverReader:NeedsEvidence(now) or not scanForeverLayer(mapId, now) then return false end
+        self:UpdateLocalLayerDisplay()
+        return true
+    end
     if iRC.LayerDetectionUnavailable then return false end
     if layerScanBlockedByCombat() then return false end
     local observed = self:ObserveLocalLayer("target", "target")
@@ -933,10 +1221,11 @@ local function broadcastLayerTransition()
 end
 
 function GuildMap:SetLayerPanelShown(enabledValue)
-    if iRC.LayerDetectionUnavailable then return end
+    if not layerPanelAvailable then return end
     iRC:GetSettings().showLayerPanel = enabledValue and true or false
     initializeLayerPanel()
     self:UpdateLocalLayerDisplay()
+    if foreverReader and enabledValue then self:RefreshLocalLayerEvidence() end
 end
 
 function GuildMap:ReceiveLayerState(parts, sender)
@@ -1231,19 +1520,19 @@ local function showPinMenu(pin)
         pinMenu:SetSize(120, 58)
         pinMenu:SetFrameStrata("FULLSCREEN_DIALOG")
         pinMenu:SetClampedToScreen(true)
-        pinMenu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-        pinMenu:SetBackdropColor(0.025, 0.02, 0.015, 0.97)
-        pinMenu:SetBackdropBorderColor(0.65, 0.43, 0.15, 1)
+        local colors = iRC.PanelColors
+        iRC:StylePanelSurface(pinMenu, colors.raised, colors.edge)
         pinMenu:EnableMouse(true)
         local function addAction(offset, prefix, action)
             local button = CreateFrame("Button", nil, pinMenu, "BackdropTemplate")
             button:SetHeight(23)
             button:SetPoint("TOPLEFT", 5, offset)
             button:SetPoint("TOPRIGHT", -5, offset)
-            button:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-            button:SetBackdropColor(0.09, 0.07, 0.045, 0.9)
-            button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-            button.text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            iRC:StylePanelSurface(button, colors.control, colors.controlBorder)
+            local hover = button:CreateTexture(nil, "HIGHLIGHT")
+            hover:SetAllPoints(button)
+            hover:SetColorTexture(1, 0.78, 0.48, 0.08)
+            button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             button.text:SetPoint("LEFT", 8, 0)
             button:SetScript("OnClick", function()
                 local name = pinMenu.playerName
@@ -1902,7 +2191,7 @@ local function initializeMap()
         GuildMap:SetShown(self:GetChecked() and true or false)
         if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
     end)
-    if not iRC.LayerDetectionUnavailable then
+    if layerPanelAvailable then
         mapControls.layerLabel = mapControls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         mapControls.layerLabel:SetPoint("TOPRIGHT", showToggle, "BOTTOMRIGHT", 0, -3)
         mapControls.layerLabel:SetWidth(270)
@@ -2028,7 +2317,7 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-if not iRC.LayerDetectionUnavailable then
+if layerPanelAvailable then
     frame:RegisterEvent("PLAYER_TARGET_CHANGED")
     frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
     frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -2036,14 +2325,49 @@ if not iRC.LayerDetectionUnavailable then
         frame:RegisterEvent("SHARD_TRANSFER")
     end
 end
+local foreverUnitEvents = {
+    PLAYER_SOFT_INTERACT_CHANGED = "softinteract",
+    PLAYER_SOFT_FRIEND_CHANGED = "softfriend",
+    PLAYER_SOFT_ENEMY_CHANGED = "softenemy",
+    GOSSIP_SHOW = "npc",
+    MERCHANT_SHOW = "npc",
+}
+if foreverActions then
+    for _, event in ipairs({ "GROUP_LEFT", "GROUP_JOINED", "PARTY_INVITE_REQUEST", "PARTY_INVITE_CANCEL" }) do
+        if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then
+            frame:RegisterEvent(event)
+        end
+    end
+end
+if foreverReader then
+    for event in pairs(foreverUnitEvents) do
+        if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then
+            frame:RegisterEvent(event)
+        end
+    end
+end
 frame:RegisterEvent("CHAT_MSG_ADDON")
+local layerScanGeneration = 0
 local function scheduleLayerEvidenceRefresh(delay)
-    if iRC.LayerDetectionUnavailable then return end
+    if not layerPanelAvailable then return end
     if not C_Timer or not C_Timer.After then
         GuildMap:RefreshLocalLayerEvidence()
         return
     end
-    C_Timer.After(delay or 0, function() GuildMap:RefreshLocalLayerEvidence() end)
+    local generation = layerScanGeneration
+    C_Timer.After(delay or 0, function()
+        if generation == layerScanGeneration then GuildMap:RefreshLocalLayerEvidence() end
+    end)
+end
+
+local function restartForeverLayerReading(reason)
+    foreverReader:Reset(currentPlayerMapId(), GetTime(), reason)
+    GuildMap:UpdateLocalLayerDisplay()
+    layerScanGeneration = layerScanGeneration + 1
+    if shouldShowLayerPanel() then
+        scheduleLayerEvidenceRefresh(reason == "transfer" and 3.2 or 1.2)
+        scheduleLayerEvidenceRefresh(8.2)
+    end
 end
 
 local function refreshGroupRoster()
@@ -2061,10 +2385,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if initialized then return end
         initialized = true
         GuildMap:RefreshLayerGroup()
-        if not iRC.LayerDetectionUnavailable then
+        if layerPanelAvailable then
             initializeLayerPanel()
             GuildMap:UpdateLocalLayerDisplay()
-            if not layerPanelTicker and C_Timer and C_Timer.NewTicker then
+            if not foreverReader and not layerPanelTicker and C_Timer and C_Timer.NewTicker then
                 layerPanelTicker = C_Timer.NewTicker(15, function()
                     broadcastLayerTransition()
                     GuildMap:UpdateLocalLayerDisplay()
@@ -2077,33 +2401,56 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "ADDON_LOADED" then
         local loadedAddon = ...
         if loadedAddon == "Blizzard_WorldMap" then armMapInitialization() end
+        if foreverActions and loadedAddon == iRC.Name then foreverActions:RegisterPrefix() end
     elseif event == "PLAYER_ENTERING_WORLD" then
-        GuildMap:ClearLocalLayer()
-        scheduleLayerEvidenceRefresh(0.5)
-        scheduleLayerEvidenceRefresh(1.5)
+        if foreverActions then foreverActions:ScheduleHostOffAtLogin(...) end
+        if foreverReader then
+            restartForeverLayerReading("world")
+        else
+            GuildMap:ClearLocalLayer()
+            scheduleLayerEvidenceRefresh(0.5)
+            scheduleLayerEvidenceRefresh(1.5)
+        end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
-        GuildMap:ClearLocalLayer()
-        scheduleLayerEvidenceRefresh(0.5)
-        scheduleLayerEvidenceRefresh(1.5)
+        if foreverReader then
+            restartForeverLayerReading("zone")
+        else
+            GuildMap:ClearLocalLayer()
+            scheduleLayerEvidenceRefresh(0.5)
+            scheduleLayerEvidenceRefresh(1.5)
+        end
         -- If the map is open, swap to already cached locations immediately;
         -- the outgoing live-position update remains separately throttled.
         GuildMap:UpdatePins(true)
         GuildMap:SchedulePosition(0.5, 0, true)
     elseif event == "SHARD_TRANSFER" then
-        GuildMap:ClearLocalLayer(true)
-        layerTransitionBroadcastPending = true
-        broadcastLayerTransition()
-        scheduleLayerEvidenceRefresh(0.5)
-        scheduleLayerEvidenceRefresh(1.5)
-        scheduleLayerEvidenceRefresh(3)
+        if foreverActions then
+            foreverActions:OnShardTransfer()
+            foreverActions:ScheduleHostOffAfterShard()
+        end
+        if foreverReader then
+            restartForeverLayerReading("transfer")
+        else
+            GuildMap:ClearLocalLayer(true)
+            layerTransitionBroadcastPending = true
+            broadcastLayerTransition()
+            scheduleLayerEvidenceRefresh(0.5)
+            scheduleLayerEvidenceRefresh(1.5)
+            scheduleLayerEvidenceRefresh(3)
+        end
     elseif event == "PLAYER_TARGET_CHANGED" then
         GuildMap:ObserveLocalLayer("target", "target")
+        if foreverActions then foreverActions:CompareHover("target") end
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         GuildMap:ObserveLocalLayer("mouseover", "mouseover")
+        if foreverActions then foreverActions:CompareHover("mouseover") end
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         local unit = ...
         GuildMap:ObserveLocalLayer(unit, "nameplate")
+    elseif foreverReader and foreverUnitEvents[event] then
+        GuildMap:ObserveLocalLayer(foreverUnitEvents[event], event)
     elseif event == "PLAYER_REGEN_ENABLED" then
+        if foreverActions then foreverActions:RecheckHostOffAfterShard() end
         if layerGroupRefreshPending then GuildMap:RefreshLayerGroup() end
         if positionDeferredDuringCombat then
             positionDeferredDuringCombat = nil
@@ -2140,7 +2487,18 @@ frame:SetScript("OnEvent", function(_, event, ...)
             GuildMap:RefreshLocalLayerEvidence()
         end
         queryNewLayerGroup()
+    elseif event == "PARTY_INVITE_REQUEST" and foreverActions then
+        local name = ...
+        local guid, questSession = select(8, ...)
+        foreverActions:OnPartyInvite(name, guid, questSession)
+    elseif event == "PARTY_INVITE_CANCEL" and foreverActions then
+        foreverActions:OnPartyInviteCancelled()
+    elseif event == "GROUP_JOINED" and foreverActions then
+        foreverActions:OnGroupJoined(...)
+    elseif event == "GROUP_LEFT" and foreverActions then
+        foreverActions:OnGroupLeft()
     elseif event == "GROUP_ROSTER_UPDATE" then
+        if foreverActions then foreverActions:RecheckHostOffAfterShard() end
         if iRC.DeferPvPRosterCheck and iRC:DeferPvPRosterCheck("guild-map", refreshGroupRoster) then
             -- Trust the refreshed roster only after inspecting its current membership.
             layerGroupUpdateDeferred, layerGroup.valid = true, false
@@ -2150,6 +2508,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHAT_MSG_ADDON" then
         local prefix, message, distribution, sender = ...
         if iRC:HasSecretValues(prefix, message, distribution, sender) then return end
+        if foreverActions and prefix == foreverActions.prefix then
+            foreverActions:Receive(message, distribution, sender)
+            return
+        end
         if prefix ~= iRC.Prefix or not enabled() or not iRC:IsGuildMemberName(sender)
             or iRC:NormalizeName(sender) == iRC:NormalizeName(iRC:GetPlayerName()) then return end
         if not iRC:AcceptIncomingAddonTraffic(prefix, message, distribution, sender, "guild-map") then return end
@@ -2188,6 +2550,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         GuildMap.positions[iRC:NormalizeName(sender)] = {
             name = sender, mapId = mapId, x = xWire / 10000, y = yWire / 10000, receivedAt = GetTime(),
         }
+        if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("guildMap", sender, sender) end
         GuildMap:UpdatePins()
     end
 end)

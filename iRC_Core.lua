@@ -417,7 +417,7 @@ end
 local function replaceableTrafficLifetime(kind)
     if kind == "MAP_POS" then return 10 end
     if kind == "LAYER_STATE" then return 20 end
-    if kind == "LAYER_REQUEST" or kind == "LAYER_ASSIGN" then return 5 end
+    if kind == "LAYER_REQUEST" or kind == "LAYER_ASSIGN" or kind:match("^SHARD_CHECK_") then return 5 end
     if kind == "LAYER_QUERY" then return 8 end
     if kind == "LAYER_BOOK" or kind == "LAYER_MISSING" then return 300 end
     if kind == "LAYER_TRANSITION" or kind == "ICON_REQ" then return 15 end
@@ -621,6 +621,10 @@ local function sendAddonTrafficNow(prefix, message, distribution, target)
     if chatMessagingLocked() then return false, true end
     local kind = message:match("^([A-Z][A-Z0-9_]*)") or "other"
     if skipLayerExchange(prefix, kind, message, distribution, target) then return false end
+    if prefix == "iRCShardV1" and distribution == "WHISPER" then
+        local mapId = iRC.GuildMap and iRC.GuildMap:GetLayerComparisonContext(target, distribution)
+        if not mapId or tonumber(message:match("^[A-Z_]+\t(%d+)\t")) ~= mapId then return false end
+    end
     if distribution == "WHISPER" then
         if iRC:IsAddonWhisperTargetUnavailable(target) then return false end
         if skipBackgroundWhisper(prefix, kind, target) then return false end
@@ -819,6 +823,7 @@ local INCOMING_PREFIX_POLICIES = {
     iRCGFRoster = { distributions = { GUILD = true, WHISPER = true }, guildWhispers = true },
     iRCGridV1 = { distributions = { GUILD = true, WHISPER = true, CHANNEL = true } },
     iRCLayerV1 = { distributions = { GUILD = true, PARTY = true, RAID = true, WHISPER = true, CHANNEL = true } },
+    iRCShardV1 = { distributions = { PARTY = true, RAID = true, WHISPER = true } },
     iRCAdminV1 = { distributions = { WHISPER = true, CHANNEL = true } },
     iRCIconV1 = { distributions = { WHISPER = true } },
     iRCNotesV1 = { distributions = { GUILD = true, WHISPER = true }, guildWhispers = true },
@@ -834,7 +839,7 @@ local INCOMING_SCOPE_KINDS = {
         IDENT_LINK_DECLINE = true, IDENT_LINK_REQUEST = true, IDENT_MEMBER = true, IDENT_REQUEST = true,
         IDENTITY_PERMISSION = true, INCIDENT_UPLOAD = true, MEMBER_PERMISSIONS = true,
         MEMBER_REMOVAL_PERMISSION = true, MGMT_CONFLICT = true, PRESENCE_REQUEST = true,
-        PROF_REC = true, PROF_SUM = true, RANK_MANAGEMENT_PERMISSION = true, RANK_PERMISSIONS = true,
+        PROF_REC = true, PROF_SUM = true, PROGRESS = true, RANK_MANAGEMENT_PERMISSION = true, RANK_PERMISSIONS = true,
         RECRUIT_REQUEST = true, RECRUIT_STATUS = true, RECRUITMENT_PERMISSION = true,
         ROSTER_HISTORY_PERMISSION = true, RULES = true, RULES_ACK = true, RULES_REQUEST = true,
     },
@@ -851,6 +856,7 @@ local INCOMING_SCOPE_KINDS = {
     },
     ["race-layer"] = { LAYER_STATE = true, LAYER_TRANSITION = true, LAYER_QUERY = true, LAYER_BOOK = true, LAYER_MISSING = true },
     ["race-layer-channel"] = { LAYER_STATE = true },
+    ["layer-confirmation"] = { SHARD_CHECK_REQUEST = true, SHARD_CHECK_REPLY = true, SHARD_CHECK_RESULT = true },
     ["race-admin"] = { ADMIN_PRESENCE_REQUEST = true, ADMIN_PRESENCE_RESPONSE = true },
     ["race-admin-channel"] = { ADMIN_PRESENCE_REQUEST = true },
 }
@@ -1138,6 +1144,7 @@ local DEFAULT_SETTINGS = {
     layerPanelY = -90,
     layerPanelScale = 1,
     layerPanelLocked = false,
+    disableLayerSwapHostOnLogin = false,
 }
 local savedVariablesReady = false
 local startupSettings = {}
@@ -1373,6 +1380,146 @@ function iRC:CloseAllWindows()
     self:CloseWindowsExcept(nil)
 end
 
+local PANEL_BACKDROP = {
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1,
+}
+
+local panelColors = {
+    window = { 0.023, 0.020, 0.017, 0.98 },
+    header = { 0.048, 0.039, 0.030, 0.98 },
+    sidebar = { 0.039, 0.033, 0.027, 0.98 },
+    content = { 0.027, 0.024, 0.021, 0.98 },
+    raised = { 0.057, 0.048, 0.038, 0.98 },
+    control = { 0.075, 0.061, 0.044, 0.98 },
+    controlBorder = { 0.36, 0.29, 0.20, 1 },
+    selected = { 0.15, 0.10, 0.047, 1 },
+    edge = { 0.38, 0.29, 0.18, 1 },
+    rule = { 0.26, 0.21, 0.15, 0.90 },
+    clear = { 0, 0, 0, 0 },
+    category = { 0.93, 0.75, 0.48 },
+    text = { 0.97, 0.92, 0.83 },
+    muted = { 0.77, 0.71, 0.62 },
+    disabled = { 0.51, 0.48, 0.43 },
+}
+iRC.PanelColors = panelColors
+
+function iRC:StylePanelSurface(frame, color, border)
+    frame:SetBackdrop(PANEL_BACKDROP)
+    frame:SetBackdropColor(unpack(color))
+    frame:SetBackdropBorderColor(unpack(border or panelColors.rule))
+end
+
+function iRC:StylePanelNavigation(button, horizontal)
+    button.panelFace = button:CreateTexture(nil, "BACKGROUND")
+    button.panelFace:SetAllPoints(button)
+    button.panelFace:SetColorTexture(unpack(panelColors.control))
+
+    button.panelSelection = button:CreateTexture(nil, "BACKGROUND")
+    button.panelSelection:SetAllPoints(button)
+    button.panelSelection:SetColorTexture(unpack(panelColors.selected))
+    button.panelSelection:Hide()
+
+    button.panelAccent = button:CreateTexture(nil, "ARTWORK")
+    if horizontal then
+        button.panelAccent:SetPoint("BOTTOMLEFT", 3, 0)
+        button.panelAccent:SetPoint("BOTTOMRIGHT", -3, 0)
+        button.panelAccent:SetHeight(2)
+    else
+        button.panelAccent:SetPoint("TOPLEFT", 0, -4)
+        button.panelAccent:SetPoint("BOTTOMLEFT", 0, 4)
+        button.panelAccent:SetWidth(2)
+    end
+    button.panelAccent:SetColorTexture(unpack(self.ColorValues.Orange))
+    button.panelAccent:Hide()
+
+    button.panelHover = button:CreateTexture(nil, "HIGHLIGHT")
+    button.panelHover:SetAllPoints(button)
+    button.panelHover:SetColorTexture(1, 0.78, 0.48, 0.08)
+end
+
+function iRC:UpdatePanelNavigation(button, label, active, unavailable)
+    local selected = active and not unavailable
+    button.panelFace:SetShown(not selected)
+    button.panelFace:SetAlpha(unavailable and 0.4 or 1)
+    button.panelSelection:SetShown(selected)
+    button.panelAccent:SetShown(selected)
+    button.panelHover:SetAlpha(unavailable and 0 or 1)
+    label:SetTextColor(unpack(unavailable and panelColors.disabled or selected and panelColors.text or panelColors.muted))
+end
+
+function iRC:CreatePanelFilterButton(parent, width, height, text)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(width, height)
+    self:StylePanelNavigation(button, true)
+    button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    button.text:SetPoint("LEFT", 5, 0)
+    button.text:SetPoint("RIGHT", -5, 0)
+    button.text:SetJustifyH("CENTER")
+    button.text:SetWordWrap(false)
+    button.text:SetText(text)
+    self:UpdatePanelNavigation(button, button.text, false)
+    return button
+end
+
+function iRC:CreatePanelCloseButton(parent, onClick)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(28, 28)
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(button)
+    hover:SetColorTexture(1, 0.72, 0.35, 0.12)
+    for _, direction in ipairs({ -1, 1 }) do
+        local line = button:CreateLine(nil, "ARTWORK")
+        line:SetStartPoint("CENTER", button, -4, direction * 4)
+        line:SetEndPoint("CENTER", button, 4, -direction * 4)
+        line:SetThickness(1.5)
+        line:SetColorTexture(unpack(panelColors.text))
+    end
+    button:SetScript("OnClick", onClick)
+    return button
+end
+
+function iRC:CreatePanelHeader(frame, height)
+    local header = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(height)
+    self:StylePanelSurface(header, panelColors.header, panelColors.clear)
+    local rule = header:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("BOTTOMLEFT", 0, 0)
+    rule:SetPoint("BOTTOMRIGHT", 0, 0)
+    rule:SetHeight(1)
+    rule:SetColorTexture(unpack(panelColors.rule))
+    local close = self:CreatePanelCloseButton(header, function() frame:Hide() end)
+    close:SetPoint("RIGHT", -9, 0)
+    header.CloseButton = close
+    return header
+end
+
+function iRC:CreateAppHeader(frame, context)
+    local header = self:CreatePanelHeader(frame, 57)
+    local logo = header:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(30, 30)
+    logo:SetPoint("LEFT", 17, 0)
+    logo:SetTexture(self.IconPath)
+
+    local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 57, -10)
+    title:SetText(self.Title or self.DisplayName)
+    header.title = title
+
+    local subtitle = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
+    subtitle:SetJustifyH("LEFT")
+    subtitle:SetWordWrap(false)
+    subtitle:SetTextColor(unpack(panelColors.muted))
+    if context then subtitle:SetText(context .. " · v" .. self:GetDisplayVersion()) end
+    header.subtitle = subtitle
+
+    return header
+end
+
 function iRC:StyleScrollFrame(scrollFrame)
     if not scrollFrame then return end
     local scrollBar = scrollFrame.ScrollBar
@@ -1448,8 +1595,8 @@ function iRC:StyleSearchBox(editBox, placeholder)
         edgeFile = "Interface\\Buttons\\WHITE8X8",
         edgeSize = 1,
     })
-    backdrop:SetBackdropColor(0.025, 0.025, 0.025, 1)
-    backdrop:SetBackdropBorderColor(0.48, 0.35, 0.16, 1)
+    backdrop:SetBackdropColor(0.034, 0.030, 0.025, 1)
+    backdrop:SetBackdropBorderColor(0.28, 0.23, 0.17, 1)
     editBox.iRCSearchBackdrop = backdrop
     editBox:SetHeight(24)
     editBox:SetTextInsets(31, 28, 0, 0)
@@ -1491,12 +1638,12 @@ function iRC:StyleSearchBox(editBox, placeholder)
         self.iRCSearchClear:SetShown(self:GetText() ~= "")
     end)
     editBox:HookScript("OnEditFocusGained", function(self)
-        self.iRCSearchBackdrop:SetBackdropColor(0.04, 0.035, 0.028, 1)
+        self.iRCSearchBackdrop:SetBackdropColor(0.045, 0.038, 0.030, 1)
         self.iRCSearchBackdrop:SetBackdropBorderColor(1, 0.59, 0.09, 1)
     end)
     editBox:HookScript("OnEditFocusLost", function(self)
-        self.iRCSearchBackdrop:SetBackdropColor(0.025, 0.025, 0.025, 1)
-        self.iRCSearchBackdrop:SetBackdropBorderColor(0.48, 0.35, 0.16, 1)
+        self.iRCSearchBackdrop:SetBackdropColor(0.034, 0.030, 0.025, 1)
+        self.iRCSearchBackdrop:SetBackdropBorderColor(0.28, 0.23, 0.17, 1)
     end)
     return editBox
 end
@@ -1531,7 +1678,8 @@ function iRC:IsForeverClient()
     return toc >= 16000 and toc < 20000
 end
 
--- Forever's 1.60.1 hotfix obfuscates the realm field in NPC GUIDs.
+-- Forever's NPC identifiers are unsuitable for sharing a world reference.
+-- The local reader is independent of this network and registry guard.
 iRC.LayerDetectionUnavailable = iRC:IsForeverClient()
 
 function iRC:SupportsTBCPlayableRaces()
@@ -2006,17 +2154,44 @@ end
 
 -- Guild permissions and authority ------------------------------------------
 
-function iRC:RecordManagementConnectionStatus(category, createdBy, createdAt, relayedBy, receivedAt)
+local function latestManagementRelay(store, package, metadata)
+    local current = store[package]
+    if not current or metadata.createdAt >= (tonumber(current.createdAt) or 0) then
+        store[package] = metadata
+    end
+end
+
+function iRC:RecordManagementConnectionStatus(category, createdBy, createdAt, relayedBy, receivedAt, package)
     local connection = self:GetConnection()
     if not connection or type(category) ~= "string" then return end
-    connection.managementConnectionStatus = connection.managementConnectionStatus or {}
-    local current = connection.managementConnectionStatus[category]
-    createdAt = math.floor(tonumber(createdAt) or 0)
-    if current and createdAt < math.floor(tonumber(current.createdAt) or 0) then return end
-    connection.managementConnectionStatus[category] = {
-        createdBy = tostring(createdBy or ""), createdAt = createdAt,
+    local metadata = {
+        createdBy = tostring(createdBy or ""), createdAt = math.floor(tonumber(createdAt) or 0),
         relayedBy = tostring(relayedBy or ""), receivedAt = math.floor(tonumber(receivedAt) or time()),
     }
+    connection.managementConnectionStatus = connection.managementConnectionStatus or {}
+    latestManagementRelay(connection.managementConnectionStatus, category, metadata)
+    if package then latestManagementRelay(connection.managementConnectionStatus, package, metadata) end
+end
+
+local relayReceipts = setmetatable({}, { __mode = "k" })
+local publicRelayReceipts = {}
+
+function iRC:GetRelayReceipts(connection)
+    return connection and relayReceipts[connection], publicRelayReceipts
+end
+
+function iRC:RecordRelayReceipt(package, sender, createdBy, createdAt, public)
+    local connection = not public and self:GetConnection()
+    if not public and not connection then return end
+    local receipts = publicRelayReceipts
+    if connection then
+        relayReceipts[connection] = relayReceipts[connection] or {}
+        receipts = relayReceipts[connection]
+    end
+    local record = receipts[package] or {}
+    record.createdBy, record.createdAt = createdBy, createdAt
+    record.relayedBy, record.receivedAt = sender, time()
+    receipts[package] = record
 end
 
 function iRC:IsGuildAdmin()
@@ -2118,7 +2293,7 @@ function iRC:SetGuildMemberPermission(name, permission, enabled)
     entry.source = self:GetPlayerName()
     connection.memberPermissions[key] = entry
     self:RecordManagementConnectionStatus("permissions", entry.source, entry.timestamp,
-        entry.source, entry.timestamp)
+        entry.source, entry.timestamp, "memberPermissions")
     if self.SendMemberPermissions then self:SendMemberPermissions(entry.name, nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     if self.MainUI then self.MainUI:RefreshIfShown() end
@@ -2214,7 +2389,7 @@ function iRC:SetGuildRankPermission(permission, rankIndex)
     connection.rankPermissions[permission] = rankIndex
     connection.rankPermissionsTimestamp = math.max(time(), (tonumber(connection.rankPermissionsTimestamp) or 0) + 1)
     self:RecordManagementConnectionStatus("permissions", self:GetPlayerName(), connection.rankPermissionsTimestamp,
-        self:GetPlayerName(), connection.rankPermissionsTimestamp)
+        self:GetPlayerName(), connection.rankPermissionsTimestamp, "rankPermissions")
     if self.SendRankPermissions then self:SendRankPermissions(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     return true
@@ -2239,7 +2414,7 @@ function iRC:SetGuildMasterRank(rankIndex)
     connection.guildMasterRankTimestamp = math.max(time(),
         (tonumber(connection.guildMasterRankTimestamp) or 0) + 1)
     self:RecordManagementConnectionStatus("permissions", self:GetPlayerName(), connection.guildMasterRankTimestamp,
-        self:GetPlayerName(), connection.guildMasterRankTimestamp)
+        self:GetPlayerName(), connection.guildMasterRankTimestamp, "guildMasterRank")
     if self.SendRankPermissions then self:SendRankPermissions(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     return true
@@ -2345,10 +2520,14 @@ function iRC:IsGuildMemberName(name)
     return false
 end
 
-function iRC:GetGuildFoundTradeStatus(name, allowOfflineGuildMember)
+function iRC:GetGuildFoundTradeStatus(name, allowOfflineGuildMember, mailSentFrom, mailSentThrough)
     if type(name) ~= "string" or name == "" then return false, "Choose a guild member first." end
-    if not self:IsGuildMemberName(name) then
-        return false, name .. " is not in your guild."
+    local inGuild = self:IsGuildMemberName(name)
+    local historicalMail = allowOfflineGuildMember and mailSentFrom and mailSentThrough and self.RaceLockedSync
+        and self.RaceLockedSync.HasMailEligibilityAt
+        and self.RaceLockedSync:HasMailEligibilityAt(name, mailSentFrom, mailSentThrough)
+    if not inGuild and not historicalMail then
+        return false, name .. " is not in your guild.", "OUTSIDE_GUILD"
     end
 
     local ownName = self:GetPlayerName()
@@ -2375,6 +2554,7 @@ function iRC:GetGuildFoundTradeStatus(name, allowOfflineGuildMember)
     -- Personal bank alts are account-local storage characters. They may only
     -- exchange with another character in the same personal character group.
     if personalBankInteraction then return true end
+    if historicalMail then return true end
 
     local profile = self:FindConnectionProfile(name)
     if not allowOfflineGuildMember then
@@ -2395,10 +2575,10 @@ function iRC:GetGuildFoundTradeStatus(name, allowOfflineGuildMember)
                 self:Text(status.clean and "RL_CLEAN" or "RL_FLAGGED"))
         end
         if allowOfflineGuildMember then
-            return false, self:Text("RL_MEMBER_NO_SAVED_VERIFICATION", name)
+            return false, self:Text("RL_MEMBER_NO_SAVED_VERIFICATION", name), "NO_SAVED_VERIFICATION"
         end
     elseif allowOfflineGuildMember then
-        return false, self:Text("RL_MEMBER_NO_SAVED_VERIFICATION", name)
+        return false, self:Text("RL_MEMBER_NO_SAVED_VERIFICATION", name), "NO_SAVED_VERIFICATION"
     end
 
     local evidence = profile and profile.selfFoundEvidence or nil
@@ -2528,6 +2708,8 @@ function iRC:SetGuildConnectionActive(active, receivedFromGuild, activationTimes
     else
         connection.activationTimestamp = math.max(time(), (tonumber(connection.activationTimestamp) or 0) + 1)
         connection.activationSource = self:GetPlayerName()
+        self:RecordManagementConnectionStatus("activation", connection.activationSource, connection.activationTimestamp,
+            connection.activationSource)
     end
     if self.InvalidateGuildMemberRows then self:InvalidateGuildMemberRows() end
     if active and not receivedFromGuild then
@@ -2632,7 +2814,8 @@ function iRC:SetGuildHomepageDescription(value)
     data.text = value
     data.timestamp = math.max(now, math.floor(tonumber(data.timestamp) or 0) + 1)
     data.editedBy = self:GetPlayerName()
-    self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp, self:GetPlayerName(), data.timestamp)
+    self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp,
+        self:GetPlayerName(), data.timestamp, "homepageDescription")
     if self.SendGuildHomepageDescription then self:SendGuildHomepageDescription(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     if self.RaceGrid then
@@ -2662,7 +2845,7 @@ function iRC:SetGuildHomepageClassBreakdown(mode, minLevel, maxLevel)
     data.timestamp = math.max(now, (tonumber(data.timestamp) or 0) + 1)
     data.editedBy = self:GetPlayerName()
     self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp,
-        self:GetPlayerName(), data.timestamp)
+        self:GetPlayerName(), data.timestamp, "homepageClasses")
     if self.SendGuildHomepageClassBreakdown then self:SendGuildHomepageClassBreakdown(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     if self.RaceGrid then
@@ -2682,7 +2865,8 @@ function iRC:SetGuildHomepageIcon(icon)
     data.icon = icon
     data.timestamp = math.max(now, math.floor(tonumber(data.timestamp) or 0) + 1)
     data.editedBy = self:GetPlayerName()
-    self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp, self:GetPlayerName(), data.timestamp)
+    self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp,
+        self:GetPlayerName(), data.timestamp, "homepageIcon")
     if self.SendGuildHomepageIcon then self:SendGuildHomepageIcon(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     if self.RaceGrid then
@@ -2711,7 +2895,7 @@ function iRC:SetGuildHomepageTag(tag)
     data.timestamp = math.max(now, math.floor(tonumber(data.timestamp) or 0) + 1)
     data.editedBy = self:GetPlayerName()
     self:RecordManagementConnectionStatus("homepage", data.editedBy, data.timestamp,
-        self:GetPlayerName(), data.timestamp)
+        self:GetPlayerName(), data.timestamp, "homepageTag")
     if self.SendGuildHomepageTag then self:SendGuildHomepageTag(nil, true) end
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     if self.RaceGrid then
@@ -3146,7 +3330,7 @@ function iRC:SetGuildContacts(value)
     connection.guildContactsTimestamp = math.max(time(), connection.guildContactsTimestamp + 1)
     connection.guildContactsSource = self:GetPlayerName()
     self:RecordManagementConnectionStatus("homepage", connection.guildContactsSource, connection.guildContactsTimestamp,
-        self:GetPlayerName(), connection.guildContactsTimestamp)
+        self:GetPlayerName(), connection.guildContactsTimestamp, "guildContacts")
     if self:IsGuildMaster() then
         self:StampConnectionRules(connection)
         if self.ScheduleConnectionRulesBroadcast then self:ScheduleConnectionRulesBroadcast() end

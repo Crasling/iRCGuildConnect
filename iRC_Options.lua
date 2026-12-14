@@ -10,6 +10,7 @@ local L = iRC.L
 -- the current character lacks the required permission.
 
 local ORANGE = iRC.ColorValues.Orange
+local PALETTE = iRC.PanelColors
 local CHECKBOX_TEMPLATE = InterfaceOptionsCheckButtonTemplate and "InterfaceOptionsCheckButtonTemplate" or "UICheckButtonTemplate"
 local settingsFrame
 local openSettingsDropdown
@@ -20,13 +21,6 @@ local SETTINGS_BACKDROP = {
     edgeSize = 1,
 }
 
-local function StyleSettingsSurface(frame, header)
-    frame:SetBackdrop(SETTINGS_BACKDROP)
-    if header then frame:SetBackdropColor(0.075, 0.058, 0.035, 0.98)
-    else frame:SetBackdropColor(0.025, 0.023, 0.020, 0.98) end
-    frame:SetBackdropBorderColor(0.32, 0.25, 0.14, 1)
-end
-
 local function StyleSettingsButton(button)
     if button.iRCSettingsStyled then return end
     button.iRCSettingsStyled = true
@@ -36,15 +30,17 @@ local function StyleSettingsButton(button)
     local border = CreateFrame("Frame", nil, button, "BackdropTemplate")
     border:SetAllPoints(button)
     border:SetFrameLevel(math.max(0, button:GetFrameLevel() - 1))
-    border:SetBackdrop(SETTINGS_BACKDROP)
-    border:SetBackdropColor(0.055, 0.045, 0.03, 1)
-    border:SetBackdropBorderColor(0.52, 0.36, 0.15, 1)
+    iRC:StylePanelSurface(border, PALETTE.control, PALETTE.controlBorder)
     button.iRCSettingsBorder = border
     button:HookScript("OnEnter", function(self)
-        if self:IsEnabled() then self.iRCSettingsBorder:SetBackdropBorderColor(1, 0.65, 0.17, 1) end
+        if self:IsEnabled() then
+            self.iRCSettingsBorder:SetBackdropColor(unpack(PALETTE.selected))
+            self.iRCSettingsBorder:SetBackdropBorderColor(unpack(PALETTE.edge))
+        end
     end)
     button:HookScript("OnLeave", function(self)
-        self.iRCSettingsBorder:SetBackdropBorderColor(0.52, 0.36, 0.15, 1)
+        self.iRCSettingsBorder:SetBackdropColor(unpack(PALETTE.control))
+        self.iRCSettingsBorder:SetBackdropBorderColor(unpack(PALETTE.controlBorder))
     end)
     button:HookScript("OnDisable", function(self) self:SetAlpha(0.45) end)
     button:HookScript("OnEnable", function(self) self:SetAlpha(1) end)
@@ -105,78 +101,23 @@ local function CanUseManagementTools()
     return iRC:HasAnyManagementPermission()
 end
 
-local function BuildActiveRulesExplanation()
-    if not iRC:IsGuildConnectionActive() then return iRC:Text("RULES_READ_ONLY_INACTIVE") end
-    local rules, lines = iRC:GetConnectionRules(), {}
-    if rules.classLock == true then
-        lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_CLASS_LOCK", iRC:GetClassDisplayName(rules.guildClass))
-    end
-    if rules.raceLock == true then
-        local race = iRC:GetGuildRace()
-        lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_RACE_LOCK",
-            race ~= "" and iRC:Text("GUILD_RACE_" .. race) or iRC:Text("GUILD_STATS_UNKNOWN_GUILD"))
-        if rules.nativeTongueOnly then lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_NATIVE_LANGUAGE") end
-    end
-    local progression = iRC:GetProgressionMode(rules)
-    if progression == "SELF_FOUND" then
-        lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_SELF_FOUND")
-        if iRC:GetMaxLevelProgressionMode(rules) == "GUILD_FOUND" then
-            lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_SWITCH_TO_GUILD_FOUND")
-        elseif iRC:GetMaxLevelProgressionMode(rules) == "UNRESTRICTED" then
-            lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_UNRESTRICTED_AT_60")
-        end
-    elseif progression == "GUILD_FOUND" then
-        lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_GUILD_FOUND_ONLY")
-    elseif progression == "SELF_FOUND_OR_GUILD_FOUND" then
-        lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_GUILD_FOUND")
-    end
-    if rules.guildFoundTradeExceptions then lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_TRADE_EXCEPTIONS") end
-    if rules.raceLock == true and rules.sameRaceGroupsOnly then
-        local minimumLevel = tonumber(rules.sameRaceMinimumLevel) or 1
-        local race = iRC:GetGuildRace()
-        local raceName = race ~= "" and iRC:Text("GUILD_RACE_" .. race) or iRC:Text("GUILD_STATS_UNKNOWN_GUILD")
-        lines[#lines + 1] = minimumLevel <= 1
-            and iRC:Text("RULES_READ_ONLY_SAME_RACE", raceName)
-            or iRC:Text("RULES_READ_ONLY_SAME_RACE_LEVEL", minimumLevel, raceName)
-        if rules.allowLevel60MixedRaceGroups then lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_MIXED_60") end
-    end
-    if rules.guildGroupsOnly then lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_GUILD_GROUPS", rules.guildGroupsMinimumLevel or 1) end
-    if rules.guildMapEnabled then lines[#lines + 1] = iRC:Text("RULES_READ_ONLY_GUILD_MAP") end
-    if rules.enableGuildLevel60Message then
-        lines[#lines + 1] = iRC:Text("ENABLE_GUILD_LEVEL60_MESSAGE") .. " (Level "
-            .. tostring(rules.guildLevelAnnouncementMinimum or 60) .. "+)"
-    end
-    if rules.enableGuildProfessionMessage then
-        lines[#lines + 1] = iRC:Text("ENABLE_GUILD_PROFESSION_MESSAGE") .. " (from "
-            .. tostring(rules.guildProfessionAnnouncementSkill or 300) .. ")"
-    end
-    if iRC:IsOfficialHardcoreRealm() and rules.enableGuildDeathMessage then
-        lines[#lines + 1] = iRC:Text("ENABLE_GUILD_DEATH_MESSAGE")
-    end
-    if #lines == 0 then return iRC:Text("RULES_READ_ONLY_NONE") end
-    for index, line in ipairs(lines) do lines[index] = "|cffffa31a•|r " .. line end
-    return table.concat(lines, "\n\n")
-end
-
 -- Reusable settings controls ------------------------------------------------
 
 local function CreateSectionHeader(parent, text, yOffset)
-    local header = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    local header = CreateFrame("Frame", nil, parent)
     header:SetHeight(24)
     header:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, yOffset)
     header:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -10, yOffset)
-    header:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8" })
-    header:SetBackdropColor(0.11, 0.08, 0.035, 0.60)
-
     local accent = header:CreateTexture(nil, "ARTWORK")
     accent:SetHeight(1)
     accent:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, 0)
     accent:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, 0)
-    accent:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.40)
+    accent:SetColorTexture(unpack(PALETTE.rule))
 
     local label = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("LEFT", header, "LEFT", 8, 0)
     label:SetText(text)
+    label:SetTextColor(unpack(PALETTE.category))
     return header, yOffset - 34
 end
 
@@ -198,14 +139,7 @@ local function CreateSyncBadge(parent, yOffset)
     badge:SetSize(38, 17)
     badge:EnableMouse(true)
     badge:SetPoint("TOPLEFT", parent, "TOPLEFT", 5, yOffset - 2)
-    badge:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 9,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    badge:SetBackdropColor(0.015, 0.075, 0.16, 0.92)
-    badge:SetBackdropBorderColor(0.18, 0.55, 1, 1)
+    iRC:StylePanelSurface(badge, { 0.015, 0.075, 0.16, 0.92 }, { 0.18, 0.55, 1, 1 })
     badge.text = badge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     badge.text:SetPoint("CENTER", 0, 1)
     badge.text:SetText("Sync")
@@ -277,7 +211,7 @@ local function CreateSettingsDropdown(frameName, parent, label, description, yOf
     menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
     menu:SetToplevel(true)
-    StyleSettingsSurface(menu)
+    iRC:StylePanelSurface(menu, PALETTE.raised, PALETTE.edge)
     local dismiss = CreateFrame("Button", nil, UIParent)
     dismiss:SetAllPoints(UIParent)
     dismiss:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -368,18 +302,6 @@ local function CreateSettingsDropdown(frameName, parent, label, description, yOf
     return dropdown, nextY
 end
 
-local function SetRuleVisualState(checkbox, active)
-    local color = active and iRC.ColorValues.Green or iRC.ColorValues.Gray
-    if checkbox.Text then checkbox.Text:SetTextColor(color[1], color[2], color[3]) end
-    if checkbox.description then checkbox.description:SetTextColor(color[1], color[2], color[3]) end
-    if not checkbox.ruleState then
-        checkbox.ruleState = checkbox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        checkbox.ruleState:SetPoint("LEFT", checkbox.Text, "RIGHT", 9, 0)
-    end
-    checkbox.ruleState:SetText(active and "ACTIVE" or "INACTIVE")
-    checkbox.ruleState:SetTextColor(color[1], color[2], color[3])
-end
-
 local function CreateSubcategoryHeader(parent, text, yOffset)
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("TOPLEFT", parent, "TOPLEFT", 34, yOffset)
@@ -414,14 +336,7 @@ local function CreateConnectionStatusCard(parent, yOffset)
     card:SetHeight(112)
     card:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
     card:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -12, yOffset)
-    card:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    card:SetBackdropColor(0.10, 0.08, 0.06, 0.94)
-    card:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.65)
+    iRC:StylePanelSurface(card, PALETTE.raised)
 
     local accent = card:CreateTexture(nil, "ARTWORK")
     accent:SetWidth(3)
@@ -448,24 +363,12 @@ local function CreateManagementSettingsCard(parent, title, description, yOffset)
     local card = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     card:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
     card:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -12, yOffset)
-    card:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    card:SetBackdropColor(0.045, 0.04, 0.035, 0.96)
-    card:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.48)
-
-    local accent = card:CreateTexture(nil, "ARTWORK")
-    accent:SetWidth(3)
-    accent:SetPoint("TOPLEFT", card, "TOPLEFT", 5, -7)
-    accent:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 5, 7)
-    accent:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.88)
+    iRC:StylePanelSurface(card, PALETTE.raised)
 
     local heading = card:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", card, "TOPLEFT", 18, -13)
     heading:SetText(title)
+    heading:SetTextColor(unpack(PALETTE.text))
 
     local body = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     body:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -5)
@@ -481,14 +384,7 @@ local function CreateCompactManagementRow(parent, yOffset, height)
     row:SetHeight(height)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
     row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -12, yOffset)
-    row:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 8,
-        insets = { left = 2, right = 2, top = 2, bottom = 2 },
-    })
-    row:SetBackdropColor(0.065, 0.055, 0.045, 0.96)
-    row:SetBackdropBorderColor(0.34, 0.28, 0.20, 0.92)
+    iRC:StylePanelSurface(row, PALETTE.raised)
     local accent = row:CreateTexture(nil, "ARTWORK")
     accent:SetWidth(2)
     accent:SetPoint("TOPLEFT", row, "TOPLEFT", 4, -5)
@@ -503,12 +399,7 @@ local function CreateCompactManagementToggle(parent, label, description, yOffset
     row:SetHeight(rowHeight)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
     row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -12, yOffset)
-    row:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 8,
-        insets = { left = 2, right = 2, top = 2, bottom = 2 },
-    })
+    iRC:StylePanelSurface(row, PALETTE.raised)
     row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
     row.highlight:SetPoint("TOPLEFT", 4, -4)
     row.highlight:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -567,8 +458,7 @@ local function CreateCompactManagementToggle(parent, label, description, yOffset
         self.state:SetTextColor(active and 0.25 or 0.65, active and 1 or 0.65, active and 0.35 or 0.65)
         self.stateBackground:SetColorTexture(active and 0.04 or 0.10, active and 0.24 or 0.085, active and 0.08 or 0.06, 0.86)
         self.accent:SetColorTexture(active and 0.20 or ORANGE[1], active and 0.86 or ORANGE[2], active and 0.30 or ORANGE[3], 0.90)
-        self:SetBackdropColor(active and 0.045 or 0.075, active and 0.12 or 0.065, active and 0.055 or 0.05, 0.98)
-        self:SetBackdropBorderColor(active and 0.20 or 0.34, active and 0.72 or 0.28, active and 0.27 or 0.20, 1)
+        self:SetBackdropColor(unpack(PALETTE.raised))
     end
     row:SetScript("OnClick", function(self)
         if not self:IsEnabled() then return end
@@ -657,14 +547,7 @@ local function CreateCompactManagementDropdown(frameName, parent, label, yOffset
     dropdown:SetSize(220, 30)
     if getAccessNames then dropdown:SetPoint("TOPRIGHT", row, "TOPRIGHT", -14, -10)
     else dropdown:SetPoint("RIGHT", row, "RIGHT", -14, 0) end
-    dropdown:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 9,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    dropdown:SetBackdropColor(0.035, 0.030, 0.022, 0.99)
-    dropdown:SetBackdropBorderColor(0.62, 0.39, 0.10, 1)
+    iRC:StylePanelSurface(dropdown, PALETTE.control, PALETTE.controlBorder)
     dropdown:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     dropdown.text = dropdown:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     dropdown.text:SetPoint("LEFT", dropdown, "LEFT", 11, 0)
@@ -682,14 +565,7 @@ local function CreateCompactManagementDropdown(frameName, parent, label, yOffset
     dropdown.menu:SetClampedToScreen(true)
     dropdown.menu:SetToplevel(true)
     dropdown.menu:EnableMouse(true)
-    dropdown.menu:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    dropdown.menu:SetBackdropColor(0.018, 0.016, 0.012, 0.995)
-    dropdown.menu:SetBackdropBorderColor(0.78, 0.48, 0.12, 1)
+    iRC:StylePanelSurface(dropdown.menu, PALETTE.raised, PALETTE.edge)
     dropdown.menu.buttons = {}
     dropdown.menu:Hide()
 
@@ -801,24 +677,6 @@ local function FormatRulesetTime(timestamp)
     return date("%Y-%m-%d %H:%M:%S", timestamp)
 end
 
-local function GetRulesetMetadataText(connection)
-    if not connection then return nil end
-    local createdAt = tonumber(tostring(connection.rulesTimestampHex or "0"), 16) or 0
-    local createdBy = tostring(connection.rulesTimestampSource or "")
-    local relayedBy = tostring(connection.rulesRelayedBy or "")
-    if createdBy == "" then createdBy = L.RULESET_METADATA_UNKNOWN end
-    if relayedBy == "" then relayedBy = L.RULESET_METADATA_UNKNOWN end
-    if iRC:NormalizeName(relayedBy) == iRC:NormalizeName(iRC:GetPlayerName()) then
-        relayedBy = L.RULESET_METADATA_LOCAL
-    end
-    return table.concat({
-        iRC:Text("RULESET_CREATED_BY", iRC:FormatPlayerName(createdBy)),
-        iRC:Text("RULESET_RELAYED_BY", iRC:FormatPlayerName(relayedBy)),
-        iRC:Text("RULESET_CREATED_AT", FormatRulesetTime(createdAt)),
-        iRC:Text("RULESET_RECEIVED_AT", FormatRulesetTime(connection.rulesReceivedAt)),
-    }, "\n")
-end
-
 local managementConnectionCards = {}
 
 local function GetManagementConnectionStatus(connection, category)
@@ -884,10 +742,84 @@ local function RefreshAllManagementConnectionCards(connection)
     end
 end
 
+local relaySections = {
+    { title = "RELAY_SECTION_CONNECTION",
+        { "activation", "RELAY_ACTIVATION" }, { "rules", "RELAY_RULES" }, { "presence", "RELAY_PRESENCE" } },
+    { title = "RELAY_SECTION_MANAGEMENT",
+        { "notifications", "RELAY_NOTIFICATIONS" }, { "guildMasterRank", "RELAY_MASTER_RANK" },
+        { "rankPermissions", "RELAY_RANK_PERMISSIONS" }, { "memberPermissions", "RELAY_MEMBER_PERMISSIONS" },
+        { "guildFound", "RELAY_TRADE_EXCEPTIONS" }, { "homepageDescription", "RELAY_HOMEPAGE_DESCRIPTION" },
+        { "homepageIcon", "RELAY_HOMEPAGE_ICON" }, { "homepageTag", "RELAY_HOMEPAGE_TAG" },
+        { "homepageClasses", "RELAY_HOMEPAGE_STATS" }, { "guildContacts", "RELAY_CONTACTS" },
+        { "guildContactNotes", "RELAY_CONTACT_NOTES" } },
+    { title = "RELAY_SECTION_ACTIVITY",
+        { "identity", "RELAY_IDENTITIES" }, { "guildLog", "RELAY_GUILD_LOG" },
+        { "professions", "RELAY_PROFESSIONS" }, { "recipes", "RELAY_RECIPES" },
+        { "progressPVE", "RELAY_PROGRESS_PVE" }, { "progressPVP", "RELAY_PROGRESS_PVP" },
+        { "guildMap", "RELAY_GUILD_MAP" }, { "verification", "RELAY_VERIFICATION" },
+        { "verificationDecisions", "RELAY_VERIFICATION_DECISIONS" },
+        { "verificationWitness", "RELAY_VERIFICATION_WITNESSES", "verification" },
+        { "verificationEvidence", "RELAY_VERIFICATION_EVIDENCE", "verification" },
+        { "guildFoundAudit", "RELAY_GUILD_FOUND_AUDIT", "incidents" }, { "incidents", "RELAY_INCIDENTS", "incidents" },
+        { "recruitment", "RELAY_RECRUITMENT", "recruitment" }, { "notesPermissions", "RELAY_NOTES_ACCESS", "notesView" },
+        { "memberNotes", "RELAY_MEMBER_NOTES", "notesView" } },
+    { title = "RELAY_SECTION_REALM",
+        { "directory", "RELAY_DIRECTORY" }, { "directoryCache", "RELAY_DIRECTORY_CACHE" }, { "layers", "RELAY_LAYERS" } },
+}
+
+local homepageRelayFields = {
+    homepageDescription = "guildHomepageDescription", homepageIcon = "guildHomepageIcon",
+    homepageTag = "guildHomepageTag", homepageClasses = "guildHomepageClassBreakdown",
+}
+
+local function LoadedRelayMetadata(createdBy, createdAt, relayedBy, receivedAt)
+    if (tonumber(createdAt) or 0) <= 0 and not receivedAt and (not createdBy or createdBy == "") then return end
+    return { createdBy = createdBy, createdAt = createdAt, relayedBy = relayedBy, receivedAt = receivedAt }
+end
+
+local function GetRelayMetadata(connection, receipts, publicReceipts, package)
+    local recent = receipts[package] or publicReceipts[package]
+    if recent or not connection then return recent end
+    local saved = connection.managementConnectionStatus and connection.managementConnectionStatus[package]
+    if saved then return saved end
+    if package == "rules" then
+        return LoadedRelayMetadata(connection.rulesTimestampSource, tonumber(tostring(connection.rulesTimestampHex or "0"), 16),
+            connection.rulesRelayedBy, connection.rulesReceivedAt)
+    elseif package == "activation" then
+        return LoadedRelayMetadata(connection.activationSource, connection.activationTimestamp)
+    elseif package == "notifications" or package == "guildFound" then
+        return GetManagementConnectionStatus(connection, package)
+    elseif package == "guildMasterRank" then
+        return LoadedRelayMetadata(nil, connection.guildMasterRankTimestamp)
+    elseif package == "rankPermissions" then
+        return LoadedRelayMetadata(nil, connection.rankPermissionsTimestamp)
+    elseif package == "memberPermissions" then
+        local latest
+        for _, entry in pairs(connection.memberPermissions or {}) do
+            if (tonumber(entry.timestamp) or 0) > (latest and tonumber(latest.timestamp) or 0) then latest = entry end
+        end
+        if latest then return LoadedRelayMetadata(latest.source, latest.timestamp) end
+    elseif package == "guildContacts" then
+        return LoadedRelayMetadata(connection.guildContactsSource, connection.guildContactsTimestamp)
+    elseif package == "guildFoundAudit" or package == "incidents" then
+        local records = package == "guildFoundAudit" and connection.guildFoundAudit or connection.officerIncidents
+        local event = records and records[#records]
+        if event then
+            return LoadedRelayMetadata(event.player or event.reporter, event.occurredAt,
+                event.relayedBy or event.player, event.receivedAt)
+        end
+    elseif package == "notesPermissions" then
+        return LoadedRelayMetadata(nil, connection.notePermissionsTimestamp)
+    elseif homepageRelayFields[package] then
+        local value = connection[homepageRelayFields[package]]
+        if value then return LoadedRelayMetadata(value.editedBy, value.timestamp) end
+    end
+end
+
 settingsFrame = CreateFrame("Frame", "iRCSettingsFrame", UIParent, "BackdropTemplate")
 settingsFrame:SetSize(820, 580)
 settingsFrame:SetPoint("CENTER", UIParent, "CENTER")
-StyleSettingsSurface(settingsFrame)
+iRC:StylePanelSurface(settingsFrame, PALETTE.window, PALETTE.edge)
 settingsFrame:SetFrameStrata("HIGH")
 settingsFrame:SetClampedToScreen(true)
 settingsFrame:SetMovable(true)
@@ -899,43 +831,21 @@ settingsFrame:SetScript("OnMouseUp", function(self) self:StopMovingOrSizing(); s
 settingsFrame:Hide()
 tinsert(UISpecialFrames, settingsFrame:GetName())
 
-local shadow = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
-shadow:SetPoint("TOPLEFT", settingsFrame, -1, 1)
-shadow:SetPoint("BOTTOMRIGHT", settingsFrame, 1, -1)
-shadow:SetBackdrop({ edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", edgeSize = 5 })
-shadow:SetBackdropBorderColor(0, 0, 0, 0.80)
-
-local titleBar = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
-titleBar:SetHeight(40)
-titleBar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 1, -1)
-titleBar:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -1, -1)
-StyleSettingsSurface(titleBar, true)
-local title = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-title:SetPoint("LEFT", titleBar, "LEFT", 15, 0)
-title:SetText(iRC.Colors.iRC .. iRC.DisplayName .. iRC.Colors.Reset .. "  |cFFAAA08CSettings|r")
-
-local closeButton = CreateFrame("Button", nil, settingsFrame, "UIPanelCloseButton")
-closeButton:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -4, -4)
-closeButton:SetScript("OnClick", function() settingsFrame:Hide() end)
-
+local titleBar = iRC:CreateAppHeader(settingsFrame, "Settings")
 local sidebarWidth = 160
 local sidebar = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
 sidebar:SetWidth(sidebarWidth)
-sidebar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 10, -50)
+sidebar:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 9, -10)
 sidebar:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 10, 30)
-StyleSettingsSurface(sidebar)
+iRC:StylePanelSurface(sidebar, PALETTE.sidebar, PALETTE.clear)
 
 local footer = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 footer:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 14, 11)
 footer:SetText("Personal settings save automatically")
-local versionText = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-versionText:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -14, 11)
-versionText:SetText("v" .. iRC:GetDisplayVersion())
-
 local contentArea = CreateFrame("Frame", nil, settingsFrame, "BackdropTemplate")
 contentArea:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 10, 0)
 contentArea:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -10, 30)
-StyleSettingsSurface(contentArea)
+iRC:StylePanelSurface(contentArea, PALETTE.content)
 
 local pageHeader = CreateFrame("Frame", nil, contentArea, "BackdropTemplate")
 pageHeader:SetPoint("TOPLEFT", 1, -1)
@@ -943,13 +853,22 @@ pageHeader:SetPoint("TOPRIGHT", -1, -1)
 pageHeader:SetHeight(58)
 pageHeader.title = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 pageHeader.title:SetPoint("TOPLEFT", 20, -12)
-pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+pageHeader.title:SetTextColor(unpack(PALETTE.text))
+pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 pageHeader.subtitle:SetPoint("TOPLEFT", 20, -34)
 pageHeader.subtitle:SetPoint("TOPRIGHT", -20, -34)
 pageHeader.subtitle:SetJustifyH("LEFT")
+pageHeader.subtitle:SetTextColor(unpack(PALETTE.muted))
+do
+    local rule = pageHeader:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("BOTTOMLEFT", 20, 1)
+    rule:SetPoint("BOTTOMRIGHT", -20, 1)
+    rule:SetHeight(1)
+    rule:SetColorTexture(unpack(PALETTE.rule))
+end
 local pageInfo = {
     { "Personal Settings", "Choose how iRC looks and behaves for this character." },
-    { "Connection & Rules", "Review your guild connection and active rules." },
+    { L.RELAY_PAGE_TITLE, L.RELAY_PAGE_DESC },
     { "Roleplay", "Choose your character's chat style." },
     { "About", "Addon information, support, and debugging." },
     { "iWillRemember", "Player notes and shared memories." },
@@ -964,6 +883,131 @@ local pageInfo = {
 }
 
 -- Panel construction and sidebar navigation --------------------------------
+
+local function CreateSettingsNavigation(sidebar, groups, pageTitles, onSelect)
+    local scroll = CreateFrame("ScrollFrame", nil, sidebar, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 3, -4)
+    scroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -17, 4)
+    iRC:StyleScrollFrame(scroll)
+    local content = CreateFrame("Frame", nil, scroll)
+    local width = sidebar:GetWidth() - 20
+    content:SetSize(width, 1)
+    scroll:SetScrollChild(content)
+
+    local function UpdateScroll(offset)
+        local maximum = math.max(0, content:GetHeight() - scroll:GetHeight())
+        scroll:SetVerticalScroll(math.max(0, math.min(offset, maximum)))
+        scroll:EnableMouseWheel(maximum > 0)
+        if scroll.ScrollBar then scroll.ScrollBar:SetShown(maximum > 0) end
+    end
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        UpdateScroll(self:GetVerticalScroll() - delta * 30)
+    end)
+    scroll:HookScript("OnSizeChanged", function(self) UpdateScroll(self:GetVerticalScroll()) end)
+
+    local buttons, pageGroups = {}, {}
+    local active
+    local function Layout(revealActive)
+        local y = -8
+        local activeTop, activeBottom
+        for _, group in ipairs(groups) do
+            local header = group.header
+            local selectedGroup = group == pageGroups[active]
+            local color = selectedGroup and ORANGE or PALETTE.category
+            header:SetPoint("TOPLEFT", content, "TOPLEFT", 3, y)
+            header.label:SetTextColor(unpack(color))
+            local x1, y1, x2, y2, x3, y3
+            if group.collapsed then
+                x1, y1, x2, y2, x3, y3 = -11, 3, -8, 0, -11, -3
+            else
+                x1, y1, x2, y2, x3, y3 = -13, 2, -10, -1, -7, 2
+            end
+            header.chevronStart:SetColorTexture(unpack(color))
+            header.chevronStart:SetStartPoint("RIGHT", header, x1, y1)
+            header.chevronStart:SetEndPoint("RIGHT", header, x2, y2)
+            header.chevronEnd:SetColorTexture(unpack(color))
+            header.chevronEnd:SetStartPoint("RIGHT", header, x2, y2)
+            header.chevronEnd:SetEndPoint("RIGHT", header, x3, y3)
+            y = y - header:GetHeight() - 3
+
+            for _, index in ipairs(group.pages) do
+                local button = buttons[index]
+                local selected = index == active
+                iRC:UpdatePanelNavigation(button, button.text, selected)
+                button:SetShown(not group.collapsed)
+                if not group.collapsed then
+                    button:SetPoint("TOPLEFT", content, "TOPLEFT", 3, y)
+                    if selected and revealActive then
+                        activeTop, activeBottom = -y, -y + button:GetHeight()
+                    end
+                    y = y - button:GetHeight() - 1
+                end
+            end
+            y = y - 4
+        end
+        content:SetHeight(-y)
+        scroll:UpdateScrollChildRect()
+        local offset = scroll:GetVerticalScroll()
+        if activeTop and activeTop < offset then
+            offset = activeTop
+        elseif activeBottom and activeBottom > offset + scroll:GetHeight() then
+            offset = activeBottom - scroll:GetHeight()
+        end
+        UpdateScroll(offset)
+    end
+
+    for _, group in ipairs(groups) do
+        local header = CreateFrame("Button", nil, content)
+        header:SetSize(width - 6, 22)
+        group.header = header
+
+        header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        header.label:SetPoint("LEFT", header, "LEFT", 8, 1)
+        header.label:SetPoint("RIGHT", header, "RIGHT", -22, 1)
+        header.label:SetJustifyH("LEFT")
+        header.label:SetWordWrap(false)
+        header.label:SetText(group.title)
+
+        local rule = header:CreateTexture(nil, "ARTWORK")
+        rule:SetHeight(1)
+        rule:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 7, 0)
+        rule:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -7, 0)
+        rule:SetColorTexture(unpack(PALETTE.rule))
+        header.chevronStart = header:CreateLine(nil, "ARTWORK")
+        header.chevronEnd = header:CreateLine(nil, "ARTWORK")
+        header.chevronStart:SetThickness(1.5)
+        header.chevronEnd:SetThickness(1.5)
+        local hover = header:CreateTexture(nil, "HIGHLIGHT")
+        hover:SetAllPoints(header)
+        hover:SetColorTexture(0.66, 0.48, 0.27, 0.13)
+        header:SetScript("OnClick", function()
+            group.collapsed = not group.collapsed
+            Layout()
+        end)
+
+        for _, index in ipairs(group.pages) do
+            local button = CreateFrame("Button", nil, content)
+            button:SetSize(width - 6, 24)
+            iRC:StylePanelNavigation(button)
+            button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            button.text:SetPoint("LEFT", button, "LEFT", 14, 0)
+            button.text:SetPoint("RIGHT", button, "RIGHT", -5, 0)
+            button.text:SetJustifyH("LEFT")
+            button.text:SetWordWrap(false)
+            button.text:SetText(pageTitles(index))
+            button:SetScript("OnClick", function() onSelect(index) end)
+            buttons[index], pageGroups[index] = button, group
+        end
+    end
+
+    local function SelectPage(index)
+        active = index
+        local group = pageGroups[index]
+        if group then group.collapsed = false end
+        Layout(true)
+    end
+    return SelectPage, buttons
+end
 
 local function CreateTabContent()
     local container = CreateFrame("Frame", nil, contentArea)
@@ -1007,105 +1051,29 @@ local guildHomepageContainer, guildHomepageContent = CreateTabContent()
 local diagnosticsContainer, diagnosticsContent, diagnosticsScroll = CreateTabContent()
 local guildPermissionsContainer, guildPermissionsContent = CreateTabContent()
 local tabContents = { generalContainer, connectionContainer, roleplayContainer, aboutContainer, iWRContainer, iNIFContainer, iSTContainer, guildFoundContainer, adminContainer, guildNotificationsContainer, guildHomepageContainer, diagnosticsContainer, guildPermissionsContainer }
-local sidebarButtons = {}
 local selectedTab = 2
-
+local selectNavigationPage
+local refreshRelayOverview
 local function ShowTab(index)
     if openSettingsDropdown then openSettingsDropdown:Hide() end
     selectedTab = index
+    selectNavigationPage(index)
     pageHeader.title:SetText(pageInfo[index][1])
     pageHeader.subtitle:SetText(pageInfo[index][2])
     for tabIndex, tab in ipairs(tabContents) do tab:SetShown(tabIndex == index) end
-    for tabIndex, button in pairs(sidebarButtons) do
-        if tabIndex == index then
-            button.selection:Show()
-            button.accent:Show()
-            button.text:SetTextColor(1, 0.73, 0.25)
-        else
-            button.selection:Hide()
-            button.accent:Hide()
-            button.text:SetTextColor(0.78, 0.74, 0.65)
-        end
-    end
+    if index == 2 and refreshRelayOverview and settingsFrame:IsShown() then refreshRelayOverview() end
 end
 
-local sidebarItems = {
-    { type = "header", label = iRC.DisplayName },
-    { type = "tab", label = "Personal Settings", index = 1 },
-    { type = "tab", label = "Connection & Rules", index = 2 },
-    { type = "tab", label = "Roleplay", index = 3 },
+local groups = {
+    { title = iRC.DisplayName, pages = { 1, 2, 3, 4, 12 } },
+    { title = "Other Addons", pages = { 5, 6, 7 }, collapsed = true },
 }
-local standardSidebarItems = {
-    { type = "tab", label = "About", index = 4 },
-    { type = "tab", label = "Diagnostic Tools", index = 12 },
-    { type = "header", label = "Other Addons" },
-    { type = "tab", label = "iWillRemember", index = 5 },
-    { type = "tab", label = "iNeedIfYouNeed", index = 6 },
-    { type = "tab", label = "iSealTwist", index = 7 },
-}
-for _, item in ipairs(standardSidebarItems) do sidebarItems[#sidebarItems + 1] = item end
 if iRC:IsTestAdmin() then
-    sidebarItems[#sidebarItems + 1] = { type = "header", label = L.TEST_ADMIN_HEADER }
-    sidebarItems[#sidebarItems + 1] = { type = "tab", label = L.TEST_ADMIN_TAB, index = 9 }
+    groups[#groups + 1] = { title = L.TEST_ADMIN_HEADER, pages = { 9 } }
 end
-local sidebarY = -6
-for _, item in ipairs(sidebarItems) do
-    if item.type == "header" then
-        local headerText = sidebar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        headerText:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 12, sidebarY - 2)
-        headerText:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-        headerText:SetText(item.label)
-        item.widget = headerText
-        sidebarY = sidebarY - 20
-    else
-        local button = CreateFrame("Button", nil, sidebar)
-        button:SetSize(sidebarWidth - 12, 30)
-        button:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 6, sidebarY)
-        button.selection = button:CreateTexture(nil, "BACKGROUND")
-        button.selection:SetAllPoints(button)
-        button.selection:SetColorTexture(0.85, 0.52, 0.12, 0.14)
-        button.selection:Hide()
-        button.accent = button:CreateTexture(nil, "ARTWORK")
-        button.accent:SetPoint("TOPLEFT", 0, -3)
-        button.accent:SetPoint("BOTTOMLEFT", 0, 3)
-        button.accent:SetWidth(2)
-        button.accent:SetColorTexture(1, 0.67, 0.16, 1)
-        button.accent:Hide()
-        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        button.text:SetPoint("LEFT", button, "LEFT", 14, 0)
-        button.text:SetText(item.label)
-        local highlight = button:CreateTexture(nil, "HIGHLIGHT")
-        highlight:SetAllPoints(button)
-        highlight:SetColorTexture(1, 1, 1, 0.08)
-        button:SetScript("OnClick", function() ShowTab(item.index) end)
-        button.guildFoundOnly = item.guildFoundOnly
-        button.managementOnly = item.managementOnly
-        button.homepageOnly = item.homepageOnly
-        item.widget = button
-        sidebarButtons[item.index] = button
-        sidebarY = sidebarY - 32
-    end
-end
-
-local function LayoutSidebar(managementAvailable)
-    local offset = -6
-    for _, item in ipairs(sidebarItems) do
-        local widget = item.widget
-        local restricted = item.managementOnly or item.homepageOnly or item.guildFoundOnly
-        local visible = not restricted or managementAvailable
-        widget:SetShown(visible)
-        if visible then
-            widget:ClearAllPoints()
-            if item.type == "header" then
-                widget:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 12, offset - 2)
-                offset = offset - 20
-            else
-                widget:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 6, offset)
-                offset = offset - 32
-            end
-        end
-    end
-end
+selectNavigationPage = CreateSettingsNavigation(sidebar, groups, function(index)
+    return pageInfo[index][1]
+end, ShowTab)
 
 local diagnosticOutput, diagnosticsEnabledCheck
 do
@@ -1139,11 +1107,7 @@ do
     memberSuggestions:SetPoint("TOPLEFT", memberInput, "BOTTOMLEFT", 0, -2)
     memberSuggestions:SetFrameStrata("DIALOG")
     memberSuggestions:SetFrameLevel(diagnosticsContent:GetFrameLevel() + 30)
-    memberSuggestions:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    memberSuggestions:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
-    memberSuggestions:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.85)
+    iRC:StylePanelSurface(memberSuggestions, PALETTE.raised, PALETTE.edge)
     memberSuggestions:Hide()
     local memberSuggestionButtons = {}
     for index = 1, 5 do
@@ -1288,10 +1252,7 @@ do
     local outputFrame = CreateFrame("Frame", nil, diagnosticsContent, "BackdropTemplate")
     outputFrame:SetPoint("TOPLEFT", diagnosticsContent, "TOPLEFT", 16, diagnosticY)
     outputFrame:SetSize(510, 390)
-    outputFrame:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
-        insets = { left = 4, right = 4, top = 4, bottom = 4 } })
-    outputFrame:SetBackdropColor(0.015, 0.015, 0.02, 0.95)
-    outputFrame:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.55)
+    iRC:StylePanelSurface(outputFrame, PALETTE.content)
     local outputScroll = CreateFrame("ScrollFrame", nil, outputFrame, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(outputScroll)
     outputScroll:SetPoint("TOPLEFT", 8, -8)
@@ -1343,7 +1304,7 @@ do
 end
 
 local y = -12
-local debugModeCheck
+local refreshAboutBuildInfo
 _, y = CreateSectionHeader(generalContent, "Personal Characters", y - 4)
 generalContent.identityMainDropdown, y = CreateSettingsDropdown("iRCPersonalMainDropdown", generalContent, "Main character",
     "Characters you log into while they belong to this guild are added automatically. You can also add or remove a character from the Guild Members right-click menu.", y,
@@ -1365,16 +1326,23 @@ minimapCheck, y = CreateSettingsCheckbox(generalContent, "Show minimap button", 
         if iRC.Minimap then iRC.Minimap:UpdateVisibility() end
     end)
 _, y = CreateSectionHeader(generalContent, L.GUILD_MAP_PERSONAL_HEADER, y - 4)
-local layerPanelCheck
-if iRC.LayerDetectionUnavailable then
+local layerPanelCheck, layerSwapHostCheck
+if iRC.LayerDetectionUnavailable and not iRC.LocalLayerReader then
     _, y = CreateInfoText(generalContent, L.LAYER_PANEL_UNAVAILABLE_DESC, y, "GameFontDisableSmall")
 else
-    layerPanelCheck, y = CreateSettingsCheckbox(generalContent, L.LAYER_PANEL_SHOW, L.LAYER_PANEL_SHOW_DESC, y,
+    local label = iRC.LocalLayerReader and L.LAYER_LOCAL_SHOW or L.LAYER_PANEL_SHOW
+    local description = iRC.LocalLayerReader and L.LAYER_LOCAL_SHOW_DESC or L.LAYER_PANEL_SHOW_DESC
+    layerPanelCheck, y = CreateSettingsCheckbox(generalContent, label, description, y,
         function() return iRC:GetSettings().showLayerPanel == true end,
         function(value)
             if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
             else iRC:GetSettings().showLayerPanel = value and true or false end
         end)
+end
+if iRC.LayerPanelActions then
+    layerSwapHostCheck, y = CreateSettingsCheckbox(generalContent, L.LAYER_SWAP_HOST_OFF_LOGIN, L.LAYER_SWAP_HOST_OFF_LOGIN_DESC, y,
+        function() return iRC:GetSettings().disableLayerSwapHostOnLogin == true end,
+        function(value) iRC:GetSettings().disableLayerSwapHostOnLogin = value end)
 end
 local pinSizeLabel = generalContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 pinSizeLabel:SetPoint("TOPLEFT", generalContent, "TOPLEFT", 20, y)
@@ -1450,8 +1418,7 @@ y = -12
 _, y = CreateSectionHeader(connectionContent, "Guild Connection", y)
 local connectionCard
 connectionCard, y = CreateConnectionStatusCard(connectionContent, y)
-local connectionStatus, connectionDetail = connectionCard.status, connectionCard.detail
-_, y = CreateInfoText(connectionContent, "Your guild shares rules, roster status, and statistics through iRC.", y - 2, "GameFontDisableSmall")
+_, y = CreateInfoText(connectionContent, L.RELAY_SESSION_HINT, y, "GameFontDisableSmall")
 local connectionActionsY = y - 4
 local dashboardButton = CreateSettingsButton(connectionContent, "Open connection dashboard", 210, connectionActionsY, function()
     iRC:OpenConnectionDashboard()
@@ -1462,208 +1429,141 @@ local broadcastButton = CreateSettingsButton(connectionContent, "Broadcast my st
 end, "Send your latest progress to the guild.")
 broadcastButton:ClearAllPoints()
 broadcastButton:SetPoint("LEFT", dashboardButton, "RIGHT", 8, 0)
-CreateSettingsButton(connectionContent, L.FORCE_GUILD_SYNC, 210, connectionActionsY - 34, function()
+local forceSyncButton = CreateSettingsButton(connectionContent, L.FORCE_GUILD_SYNC, 210, connectionActionsY - 34, function()
     iRC:ForceGuildSync()
 end, L.FORCE_GUILD_SYNC_DESC)
 y = connectionActionsY - 70
-local rulesEditorTopY = y - 2
-
-local guildRulesStatus
-local guildActivationCheck, progressionModeDropdown, maxLevelProgressionDropdown, guildFoundTradeExceptionsCheck, guildMapRuleCheck, levelAnnouncementDropdown, professionAnnouncementDropdown, sameRaceLevelSlider, guildGroupsOnlyCheck, guildGroupsLevelSlider
-local raceRuleUI = {}
-local homepageDescriptionUI = {}
-y = select(2, CreateSectionHeader(connectionContent, "Guild Enforced Rules", y - 2))
-guildRulesStatus, y = CreateInfoText(connectionContent, "", y, "GameFontHighlight")
-_, y = CreateInfoText(connectionContent, L.GUILD_RULES_INTRO, y, "GameFontDisableSmall")
-guildActivationCheck, y = CreateSettingsCheckbox(connectionContent, L.GUILD_ACTIVATION_LABEL, L.GUILD_ACTIVATION_DESC, y,
-    function() return iRC:IsGuildConnectionActive() end,
-    function(value)
-        if not value and iRC.MainUI and iRC.MainUI.ConfirmDisableGuildConnection then
-            iRC.MainUI:ConfirmDisableGuildConnection()
-            guildActivationCheck:Refresh()
-            return
+do
+    local top = y
+    local sections = {}
+    local function Detail(parent, point, x, at)
+        local label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        label:SetPoint(point, x, at)
+        label:SetWidth(255)
+        label:SetJustifyH(point == "TOPLEFT" and "LEFT" or "RIGHT")
+        label:SetWordWrap(false)
+        label:SetTextColor(unpack(PALETTE.muted))
+        return label
+    end
+    for _, section in ipairs(relaySections) do
+        local header = CreateSectionHeader(connectionContent, L[section.title], 0)
+        local group = { header = header, rows = {}, public = section.title == "RELAY_SECTION_REALM" }
+        for _, entry in ipairs(section) do
+            local frame = CreateFrame("Frame", nil, connectionContent, "BackdropTemplate")
+            iRC:StylePanelSurface(frame, PALETTE.raised)
+            local title = Detail(frame, "TOPLEFT", 12, -8)
+            title:SetTextColor(unpack(PALETTE.text))
+            title:SetText(L[entry[2]])
+            local status = Detail(frame, "TOPRIGHT", -12, -8)
+            group.rows[#group.rows + 1] = { frame = frame, package = entry[1], permission = entry[3], status = status,
+                source = Detail(frame, "TOPLEFT", 12, -26), created = Detail(frame, "TOPRIGHT", -12, -26),
+                relay = Detail(frame, "TOPLEFT", 12, -42), received = Detail(frame, "TOPRIGHT", -12, -42) }
         end
-        iRC:SetGuildConnectionActive(value)
-    end, nil, true)
-_, y = CreateSubcategoryHeader(connectionContent, "Class Rules", y - 2)
-raceRuleUI.classLock, y = CreateSettingsCheckbox(connectionContent, L.CLASS_LOCK_RULE, L.CLASS_LOCK_RULE_DESC, y,
-    function() return iRC:GetConnectionRules().classLock == true end,
-    function(value) iRC:SetConnectionRule("classLock", value) end, nil, true)
-_, y = CreateSubcategoryHeader(connectionContent, "Race Rules", y - 2)
-raceRuleUI.lock, y = CreateSettingsCheckbox(connectionContent, L.RACE_LOCK_RULE, L.RACE_LOCK_RULE_DESC, y,
-    function() return iRC:GetConnectionRules().raceLock end,
-    function(value) iRC:SetConnectionRule("raceLock", value) end, nil, true)
-raceRuleUI.race, y = CreateSettingsDropdown("iRCGuildRaceDropdown", connectionContent, L.GUILD_RACE_LABEL, L.GUILD_RACE_DESC, y,
-    function() return iRC:GetGuildRace() end,
-    function(value) iRC:SetGuildRace(value) end,
-    function() return iRC:GetAvailableGuildRaces() end,
-    function(value) return iRC:Text("GUILD_RACE_" .. value) end, true)
-raceRuleUI.language, y = CreateSettingsCheckbox(connectionContent, "Native language chat", "Forces your chat boxes to use your character's racial language when you send a message.", y,
-    function() return iRC:GetConnectionRules().nativeTongueOnly end,
-    function(value) iRC:SetConnectionRule("nativeTongueOnly", value) end, nil, true)
-_, y = CreateSubcategoryHeader(connectionContent, "Group Rules", y - 2)
-raceRuleUI.groups, y = CreateSettingsCheckbox(connectionContent, "Same-race groups only", "Warn the group and leave any party or raid that includes a different race.", y,
-    function() return iRC:GetConnectionRules().sameRaceGroupsOnly end,
-    function(value) iRC:SetConnectionRule("sameRaceGroupsOnly", value) end, nil, true)
-local sameRaceLevelLabel = connectionContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-CreateSyncBadge(connectionContent, y)
-sameRaceLevelLabel:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 58, y)
-sameRaceLevelLabel:SetText(L.SAME_RACE_MINIMUM_LEVEL)
-local sameRaceLevelValue = connectionContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-sameRaceLevelValue:SetPoint("LEFT", sameRaceLevelLabel, "RIGHT", 8, 0)
-sameRaceLevelValue:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-sameRaceLevelSlider = CreateFrame("Slider", "iRCSameRaceMinimumLevelSlider", connectionContent, "OptionsSliderTemplate")
-sameRaceLevelSlider:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 58, y - 22)
-sameRaceLevelSlider:SetWidth(220)
-sameRaceLevelSlider:SetMinMaxValues(1, 60)
-sameRaceLevelSlider:SetValueStep(1)
-StyleSettingsSlider(sameRaceLevelSlider)
-_G[sameRaceLevelSlider:GetName() .. "Low"]:SetText("1")
-_G[sameRaceLevelSlider:GetName() .. "High"]:SetText("60")
-_G[sameRaceLevelSlider:GetName() .. "Text"]:SetText("")
-SetSimpleTooltip(sameRaceLevelSlider, L.SAME_RACE_MINIMUM_LEVEL, L.SAME_RACE_MINIMUM_LEVEL_DESC)
-local refreshingSameRaceLevel = false
-sameRaceLevelSlider:SetScript("OnValueChanged", function(_, value)
-    value = math.floor(value + 0.5)
-    sameRaceLevelValue:SetText(tostring(value))
-    if not refreshingSameRaceLevel then iRC:SetSameRaceMinimumLevel(value) end
-end)
-y = y - 66
-raceRuleUI.level60Exception, y = CreateSettingsCheckbox(connectionContent, "Level 60 Mixed-Race Exception", "At level 60, allow mixed-race parties and raids. Same-race groups remain required while leveling.", y,
-    function() return iRC:GetConnectionRules().allowLevel60MixedRaceGroups end,
-    function(value) iRC:SetConnectionRule("allowLevel60MixedRaceGroups", value) end, 18, true)
-guildGroupsOnlyCheck, y = CreateSettingsCheckbox(connectionContent, L.GUILD_GROUPS_ONLY, L.GUILD_GROUPS_ONLY_DESC, y,
-    function() return iRC:GetConnectionRules().guildGroupsOnly end,
-    function(value) iRC:SetConnectionRule("guildGroupsOnly", value) end, nil, true)
-local guildGroupsLevelLabel = connectionContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-CreateSyncBadge(connectionContent, y)
-guildGroupsLevelLabel:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 58, y)
-guildGroupsLevelLabel:SetText(L.GUILD_GROUPS_MINIMUM_LEVEL)
-local guildGroupsLevelValue = connectionContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-guildGroupsLevelValue:SetPoint("LEFT", guildGroupsLevelLabel, "RIGHT", 8, 0)
-guildGroupsLevelValue:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-guildGroupsLevelSlider = CreateFrame("Slider", "iRCGuildGroupsMinimumLevelSlider", connectionContent, "OptionsSliderTemplate")
-guildGroupsLevelSlider:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 58, y - 22)
-guildGroupsLevelSlider:SetWidth(220)
-guildGroupsLevelSlider:SetMinMaxValues(1, 60)
-guildGroupsLevelSlider:SetValueStep(1)
-StyleSettingsSlider(guildGroupsLevelSlider)
-_G[guildGroupsLevelSlider:GetName() .. "Low"]:SetText("1")
-_G[guildGroupsLevelSlider:GetName() .. "High"]:SetText("60")
-_G[guildGroupsLevelSlider:GetName() .. "Text"]:SetText("")
-SetSimpleTooltip(guildGroupsLevelSlider, L.GUILD_GROUPS_MINIMUM_LEVEL, L.GUILD_GROUPS_MINIMUM_LEVEL_DESC)
-local refreshingGuildGroupsLevel = false
-guildGroupsLevelSlider:SetScript("OnValueChanged", function(_, value)
-    value = math.floor(value + 0.5)
-    guildGroupsLevelValue:SetText(tostring(value))
-    if not refreshingGuildGroupsLevel then iRC:SetGuildGroupsMinimumLevel(value) end
-end)
-y = y - 66
-_, y = CreateSubcategoryHeader(connectionContent, "Progression Rules", y - 2)
-progressionModeDropdown, y = CreateSettingsDropdown("iRCProgressionModeDropdown", connectionContent,
-    L.PROGRESSION_MODE, L.PROGRESSION_MODE_DESC, y,
-    function() return iRC:GetProgressionMode() end,
-    function(value) iRC:SetProgressionMode(value) end,
-    function() return { "NONE", "SELF_FOUND", "GUILD_FOUND", "SELF_FOUND_OR_GUILD_FOUND" } end,
-    function(value)
-        if value == "SELF_FOUND" then return L.PROGRESSION_SELF_FOUND end
-        if value == "GUILD_FOUND" then return L.PROGRESSION_GUILD_FOUND end
-        if value == "SELF_FOUND_OR_GUILD_FOUND" then return L.PROGRESSION_HYBRID end
-        return L.PROGRESSION_NONE
-    end, true)
-maxLevelProgressionDropdown, y = CreateSettingsDropdown("iRCMaxLevelProgressionDropdown", connectionContent,
-    L.PROGRESSION_MAX_LEVEL, L.PROGRESSION_MAX_LEVEL_DESC, y,
-    function() return iRC:GetMaxLevelProgressionMode() end,
-    function(value) iRC:SetMaxLevelProgressionMode(value) end,
-    function() return { "SELF_FOUND", "GUILD_FOUND", "UNRESTRICTED" } end,
-    function(value)
-        if value == "GUILD_FOUND" then return L.PROGRESSION_MAX_GUILD_FOUND end
-        if value == "UNRESTRICTED" then return L.PROGRESSION_MAX_UNRESTRICTED end
-        return L.PROGRESSION_MAX_SELF_FOUND
-    end, true)
-guildFoundTradeExceptionsCheck, y = CreateSettingsCheckbox(connectionContent,
-    L.GUILD_FOUND_TRADE_EXCEPTIONS_RULE, L.GUILD_FOUND_TRADE_EXCEPTIONS_RULE_DESC, y,
-    function() return iRC:GetConnectionRules().guildFoundTradeExceptions end,
-    function(value) iRC:SetConnectionRule("guildFoundTradeExceptions", value) end, nil, true)
-_, y = CreateSubcategoryHeader(connectionContent, "Miscellaneous", y - 2)
-guildMapRuleCheck, y = CreateSettingsCheckbox(connectionContent,
-    L.GUILD_MAP_RULE, L.GUILD_MAP_RULE_DESC, y,
-    function() return iRC:GetConnectionRules().guildMapEnabled end,
-    function(value) iRC:SetConnectionRule("guildMapEnabled", value) end, nil, true)
-raceRuleUI.level60Message, y = CreateSettingsCheckbox(connectionContent,
-    L.ENABLE_GUILD_LEVEL60_MESSAGE, L.ENABLE_GUILD_LEVEL60_MESSAGE_DESC, y,
-    function() return iRC:GetConnectionRules().enableGuildLevel60Message == true end,
-    function(value) iRC:SetConnectionRule("enableGuildLevel60Message", value) end, nil, true)
-levelAnnouncementDropdown, y = CreateSettingsDropdown("iRCLevelAnnouncementTargetDropdown", connectionContent,
-    "First announced level", "Choose the first 10-level milestone announced in Guild Chat.", y,
-    function() return iRC:GetConnectionRules().guildLevelAnnouncementMinimum or 60 end,
-    function(value) iRC:SetGuildAnnouncementTarget("guildLevelAnnouncementMinimum", value) end,
-    function() return { 10, 20, 30, 40, 50, 60 } end,
-    function(value) return "Level " .. tostring(value) end, true)
-raceRuleUI.professionMessage, y = CreateSettingsCheckbox(connectionContent,
-    L.ENABLE_GUILD_PROFESSION_MESSAGE, L.ENABLE_GUILD_PROFESSION_MESSAGE_DESC, y,
-    function() return iRC:GetConnectionRules().enableGuildProfessionMessage == true end,
-    function(value) iRC:SetConnectionRule("enableGuildProfessionMessage", value) end, nil, true)
-professionAnnouncementDropdown, y = CreateSettingsDropdown("iRCProfessionAnnouncementTargetDropdown", connectionContent,
-    "First announced profession milestone", "Choose the first 75-skill milestone announced in Guild Chat.", y,
-    function() return iRC:GetConnectionRules().guildProfessionAnnouncementSkill or 300 end,
-    function(value) iRC:SetGuildAnnouncementTarget("guildProfessionAnnouncementSkill", value) end,
-    function() return { 75, 150, 225, 300 } end,
-    function(value) return tostring(value) end, true)
-raceRuleUI.deathMessage, y = CreateSettingsCheckbox(connectionContent,
-    L.ENABLE_GUILD_DEATH_MESSAGE, L.ENABLE_GUILD_DEATH_MESSAGE_DESC, y,
-    function() return iRC:GetConnectionRules().enableGuildDeathMessage == true end,
-    function(value) iRC:SetConnectionRule("enableGuildDeathMessage", value) end, nil, true)
-local deathMessageBottomY = y
-connectionContent:SetHeight(math.abs(y) + 20)
+        sections[#sections + 1] = group
+    end
 
-raceRuleUI.readOnly = CreateFrame("Frame", nil, connectionContent, "BackdropTemplate")
-local readOnlyRules = raceRuleUI.readOnly
-readOnlyRules:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 0, rulesEditorTopY)
-readOnlyRules:SetPoint("TOPRIGHT", connectionContent, "TOPRIGHT", 0, rulesEditorTopY)
-readOnlyRules:SetHeight(math.abs(y - rulesEditorTopY) + 24)
-readOnlyRules:SetFrameLevel(connectionContent:GetFrameLevel() + 20)
-readOnlyRules:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8" })
-readOnlyRules:SetBackdropColor(0.025, 0.022, 0.018, 1)
-readOnlyRules.header = readOnlyRules:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-readOnlyRules.header:SetPoint("TOPLEFT", 20, -18)
-readOnlyRules.header:SetText(L.RULES_READ_ONLY_HEADER)
-readOnlyRules.header:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-readOnlyRules.intro = readOnlyRules:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-readOnlyRules.intro:SetPoint("TOPLEFT", readOnlyRules.header, "BOTTOMLEFT", 0, -8)
-readOnlyRules.intro:SetWidth(470); readOnlyRules.intro:SetJustifyH("LEFT"); readOnlyRules.intro:SetWordWrap(true)
-readOnlyRules.intro:SetText(L.RULES_READ_ONLY_DESC)
-readOnlyRules.rules = readOnlyRules:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-readOnlyRules.rules:SetPoint("TOPLEFT", readOnlyRules.intro, "BOTTOMLEFT", 0, -18)
-readOnlyRules.rules:SetWidth(470); readOnlyRules.rules:SetJustifyH("LEFT"); readOnlyRules.rules:SetJustifyV("TOP"); readOnlyRules.rules:SetWordWrap(true)
+    local function FormatName(name)
+        if type(name) ~= "string" or name == "" then return L.RULESET_METADATA_UNKNOWN end
+        return iRC:FormatPlayerName(name)
+    end
+
+    local function DrawRelay(row, metadata, ownName)
+        local localEdit = metadata and metadata.relayedBy and metadata.relayedBy ~= ""
+            and iRC:NormalizeName(metadata.relayedBy) == ownName
+        local received = metadata and (tonumber(metadata.receivedAt) or 0) > 0 and not localEdit
+        local status = localEdit and L.RELAY_LOCAL or received and L.RELAY_RECEIVED
+            or metadata and L.RELAY_SAVED or L.RELAY_NO_DATA
+        row.status:SetText(status)
+        row.status:SetTextColor(unpack(received and iRC.ColorValues.Green or PALETTE.muted))
+        row.frame:SetHeight(metadata and 60 or 29)
+        row.source:SetShown(metadata ~= nil)
+        row.created:SetShown(metadata ~= nil)
+        row.relay:SetShown(metadata ~= nil)
+        row.received:SetShown(metadata ~= nil)
+        if metadata then
+            row.source:SetText(iRC:Text("RELAY_SOURCE", FormatName(metadata.createdBy)))
+            row.created:SetText(iRC:Text("RULESET_CREATED_AT", FormatRulesetTime(metadata.createdAt)))
+            row.relay:SetText(iRC:Text("RELAY_SENDER", localEdit and L.RULESET_METADATA_LOCAL or FormatName(metadata.relayedBy)))
+            row.received:SetText(iRC:Text("RULESET_RECEIVED_AT", FormatRulesetTime(not localEdit and metadata.receivedAt)))
+        end
+    end
+
+    refreshRelayOverview = function()
+        local connection = iRC:GetConnection()
+        local active = connection and iRC:IsGuildConnectionActive()
+        local bootstrap = active and iRC:IsGuildConnectionBootstrap()
+        local relayName
+        if active and not bootstrap then
+            local _, elected = iRC:IsRulesetBroadcaster()
+            relayName = elected
+        end
+        local state = not connection and L.RELAY_NO_GUILD or bootstrap and L.RELAY_BOOTSTRAP
+            or active and L.RELAY_CONNECTED or L.CONNECTION_STATUS_INACTIVE
+        connectionCard.status:SetText((active and not bootstrap and iRC.Colors.Green or iRC.Colors.Yellow) .. state .. iRC.Colors.Reset)
+        connectionCard.detail:SetText(connection and table.concat({
+            iRC:Text("RELAY_GUILD", connection.guildName or L.RULESET_METADATA_UNKNOWN),
+            iRC:Text("RELAY_CURRENT", FormatName(relayName)),
+        }, "\n") or L.RELAY_NO_GUILD_DESC)
+        broadcastButton:SetEnabled(active == true)
+        forceSyncButton:SetEnabled(connection ~= nil)
+
+        local ownName = iRC:NormalizeName(iRC:GetPlayerName())
+        local receipts, publicReceipts = iRC:GetRelayReceipts(connection)
+        receipts = receipts or {}
+        local position = top
+        for _, section in ipairs(sections) do
+            local show = connection ~= nil or section.public
+            section.header:SetShown(show)
+            if show then
+                section.header:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 10, position)
+                section.header:SetPoint("TOPRIGHT", connectionContent, "TOPRIGHT", -10, position)
+                position = position - 30
+            end
+            for _, row in ipairs(section.rows) do
+                local visible = show and (not row.permission or iRC:HasGuildPermission(row.permission))
+                row.frame:SetShown(visible)
+                if visible then
+                    DrawRelay(row, GetRelayMetadata(connection, receipts, publicReceipts, row.package), ownName)
+                    row.frame:SetPoint("TOPLEFT", connectionContent, "TOPLEFT", 12, position)
+                    row.frame:SetPoint("TOPRIGHT", connectionContent, "TOPRIGHT", -12, position)
+                    position = position - row.frame:GetHeight() - 3
+                end
+            end
+            if show then position = position - 10 end
+        end
+        connectionContent:SetHeight(-position + 12)
+    end
+    local elapsed = 0
+    connectionContainer:SetScript("OnUpdate", function(_, seconds)
+        elapsed = elapsed + seconds
+        if elapsed < 5 then return end
+        elapsed = 0
+        refreshRelayOverview()
+    end)
+end
+local homepageDescriptionUI = {}
 
 local tradeExceptionPopup = CreateFrame("Frame", "iRCTradeExceptionReadOnlyPopup", UIParent, "BackdropTemplate")
 tradeExceptionPopup:SetSize(500, 410)
 tradeExceptionPopup:SetPoint("CENTER", UIParent, "CENTER", 0, 10)
 tradeExceptionPopup:SetFrameStrata("FULLSCREEN_DIALOG")
 tradeExceptionPopup:SetClampedToScreen(true)
-tradeExceptionPopup:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14,
-    insets = { left = 4, right = 4, top = 4, bottom = 4 } })
-tradeExceptionPopup:SetBackdropColor(0.012, 0.010, 0.008, 1)
-tradeExceptionPopup:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.9)
+iRC:StylePanelSurface(tradeExceptionPopup, PALETTE.window, PALETTE.edge)
 tradeExceptionPopup:EnableMouse(true)
 tradeExceptionPopup:Hide()
 tinsert(UISpecialFrames, tradeExceptionPopup:GetName())
 
-tradeExceptionPopup.title = tradeExceptionPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-tradeExceptionPopup.title:SetPoint("TOPLEFT", 22, -18)
+local tradeExceptionHeader = iRC:CreatePanelHeader(tradeExceptionPopup, 38)
+tradeExceptionPopup.title = tradeExceptionHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+tradeExceptionPopup.title:SetPoint("LEFT", 21, 0)
 tradeExceptionPopup.title:SetText(L.RULES_TRADE_EXCEPTIONS_POPUP_TITLE)
-tradeExceptionPopup.title:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
+tradeExceptionPopup.title:SetTextColor(unpack(PALETTE.text))
 tradeExceptionPopup.description = tradeExceptionPopup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-tradeExceptionPopup.description:SetPoint("TOPLEFT", tradeExceptionPopup.title, "BOTTOMLEFT", 0, -8)
+tradeExceptionPopup.description:SetPoint("TOPLEFT", tradeExceptionHeader, "BOTTOMLEFT", 21, -8)
 tradeExceptionPopup.description:SetWidth(445)
 tradeExceptionPopup.description:SetJustifyH("LEFT")
 tradeExceptionPopup.description:SetWordWrap(true)
 tradeExceptionPopup.description:SetText(L.RULES_TRADE_EXCEPTIONS_POPUP_DESC)
-local tradeExceptionClose = CreateFrame("Button", nil, tradeExceptionPopup, "UIPanelCloseButton")
-tradeExceptionClose:SetPoint("TOPRIGHT", -5, -5)
-tradeExceptionClose:SetScript("OnClick", function() tradeExceptionPopup:Hide() end)
 local tradeExceptionScroll = CreateFrame("ScrollFrame", nil, tradeExceptionPopup, "UIPanelScrollFrameTemplate")
 iRC:StyleScrollFrame(tradeExceptionScroll)
 tradeExceptionScroll:SetPoint("TOPLEFT", 20, -78)
@@ -1757,60 +1657,6 @@ function iRC:ShowGuildFoundExceptions()
     tradeExceptionPopup:Raise()
 end
 
-readOnlyRules.tradeExceptionsButton = CreateFrame("Button", nil, readOnlyRules, "UIPanelButtonTemplate")
-StyleSettingsButton(readOnlyRules.tradeExceptionsButton)
-readOnlyRules.tradeExceptionsButton:SetSize(190, 25)
-readOnlyRules.tradeExceptionsButton:SetPoint("TOPLEFT", readOnlyRules.rules, "BOTTOMLEFT", 0, -12)
-readOnlyRules.tradeExceptionsButton:SetText(L.RULES_TRADE_EXCEPTIONS_OPEN)
-readOnlyRules.tradeExceptionsButton:SetScript("OnClick", function()
-    iRC:ShowGuildFoundExceptions()
-end)
-readOnlyRules.tradeExceptionsButton:Hide()
-readOnlyRules:Hide()
-raceRuleUI.showReadOnly = false
-raceRuleUI.viewToggle = CreateFrame("Button", nil, connectionContent, "BackdropTemplate")
-raceRuleUI.viewToggle:SetSize(160, 27)
-raceRuleUI.viewToggle:SetPoint("TOPRIGHT", connectionContent, "TOPRIGHT", -12, rulesEditorTopY + 2)
-raceRuleUI.viewToggle:SetFrameLevel(connectionContent:GetFrameLevel() + 30)
-raceRuleUI.viewToggle:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-raceRuleUI.viewToggle.activeGlow = raceRuleUI.viewToggle:CreateTexture(nil, "BACKGROUND")
-raceRuleUI.viewToggle.activeGlow:SetPoint("TOPLEFT", 3, -3)
-raceRuleUI.viewToggle.activeGlow:SetPoint("BOTTOMRIGHT", -3, 3)
-raceRuleUI.viewToggle.activeGlow:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.18)
-raceRuleUI.viewToggle.text = raceRuleUI.viewToggle:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-raceRuleUI.viewToggle.text:SetPoint("CENTER")
-raceRuleUI.viewToggle.highlight = raceRuleUI.viewToggle:CreateTexture(nil, "HIGHLIGHT")
-raceRuleUI.viewToggle.highlight:SetAllPoints()
-raceRuleUI.viewToggle.highlight:SetColorTexture(1, 0.72, 0.22, 0.10)
-raceRuleUI.viewToggle:SetScript("OnClick", function()
-    raceRuleUI.showReadOnly = not raceRuleUI.showReadOnly
-    if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
-end)
-raceRuleUI.viewToggle:Hide()
-
-local function RefreshRulesView(canSwitchRulesView)
-    local showReadOnlyRules = not canSwitchRulesView or raceRuleUI.showReadOnly
-    raceRuleUI.readOnly:SetShown(showReadOnlyRules)
-    raceRuleUI.viewToggle:SetShown(canSwitchRulesView)
-    if showReadOnlyRules then
-        raceRuleUI.readOnly.rules:SetText(BuildActiveRulesExplanation())
-        raceRuleUI.readOnly.tradeExceptionsButton:SetShown(#GetActiveTradeExceptionGroups() > 0)
-    else
-        raceRuleUI.readOnly.tradeExceptionsButton:Hide()
-        tradeExceptionPopup:Hide()
-    end
-    if canSwitchRulesView then
-        raceRuleUI.viewToggle.text:SetText(iRC:Text(showReadOnlyRules and "RULES_VIEW_EDITOR" or "RULES_VIEW_ACTIVE"))
-        raceRuleUI.viewToggle:SetBackdropColor(showReadOnlyRules and 0.18 or 0.055,
-            showReadOnlyRules and 0.09 or 0.045, showReadOnlyRules and 0.025 or 0.035, 0.98)
-        raceRuleUI.viewToggle:SetBackdropBorderColor(showReadOnlyRules and ORANGE[1] or 0.28,
-            showReadOnlyRules and ORANGE[2] or 0.23, showReadOnlyRules and ORANGE[3] or 0.16,
-            showReadOnlyRules and 1 or 0.9)
-        raceRuleUI.viewToggle.activeGlow:SetAlpha(showReadOnlyRules and 1 or 0)
-    end
-end
-
 (function()
 local editor = homepageDescriptionUI
 editor.tabs, editor.panels, editor.dropdowns, editor.contactRows = {}, {}, {}, {}
@@ -1858,15 +1704,11 @@ end
 local function button(parent, label, width, height)
     local control = CreateFrame("Button", nil, parent, "BackdropTemplate")
     control:SetSize(width or 130, height or 28)
-    control:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 9,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    control:SetBackdropColor(0.045, 0.038, 0.025, 0.98)
-    control:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.65)
+    iRC:StylePanelSurface(control, PALETTE.control, PALETTE.controlBorder)
     control.text = control:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     control.text:SetPoint("CENTER")
     control.text:SetText(label)
-    control.text:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
+    control.text:SetTextColor(unpack(PALETTE.text))
     control:SetFontString(control.text)
     control:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     control:HookScript("OnEnable", function(self) self:SetAlpha(1) end)
@@ -1891,10 +1733,7 @@ local function dropdown(parent, label, width, getter, setter, options)
     control.menu:SetFrameStrata("FULLSCREEN_DIALOG")
     control.menu:SetClampedToScreen(true)
     control.menu:EnableMouse(true)
-    control.menu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 9 })
-    control.menu:SetBackdropColor(0.025, 0.022, 0.016, 1)
-    control.menu:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.8)
+    iRC:StylePanelSurface(control.menu, PALETTE.raised, PALETTE.edge)
     control.menu.buttons = {}
     control.menu:Hide()
     function control:Refresh()
@@ -2081,11 +1920,7 @@ editor.description:SetAutoFocus(false)
 editor.description:SetFontObject(GameFontHighlight)
 editor.description:SetTextInsets(8, 8, 7, 7)
 editor.description:SetMaxLetters(iRC.GuildHomepageDescriptionMaxLength)
-editor.description:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 9,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-editor.description:SetBackdropColor(0.02, 0.018, 0.014, 1)
-editor.description:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.5)
+iRC:StylePanelSurface(editor.description, PALETTE.content, PALETTE.controlBorder)
 editor.description:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 editor.counter = descriptionCard:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 editor.counter:SetPoint("TOPRIGHT", editor.description, "BOTTOMRIGHT", 0, -5)
@@ -2182,9 +2017,7 @@ local function classSlider(label, left, field)
     slider:SetMinMaxValues(1, 60)
     slider:SetValueStep(1)
     if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
-    slider:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 9 })
-    slider:SetBackdropColor(0.02, 0.018, 0.014, 1)
-    slider:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.5)
+    iRC:StylePanelSurface(slider, PALETTE.content, PALETTE.controlBorder)
     slider:SetThumbTexture("Interface\\Buttons\\WHITE8X8")
     slider:GetThumbTexture():SetSize(10, 22)
     slider:GetThumbTexture():SetVertexColor(ORANGE[1], ORANGE[2], ORANGE[3], 1)
@@ -2236,9 +2069,7 @@ editor.suggestions:SetPoint("TOPRIGHT", editor.contactInput, "BOTTOMRIGHT", 0, -
 editor.suggestions:SetHeight(140)
 editor.suggestions:SetFrameStrata("FULLSCREEN_DIALOG")
 editor.suggestions:SetFrameLevel(contactsCard:GetFrameLevel() + 20)
-editor.suggestions:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 9 })
-editor.suggestions:SetBackdropColor(0.02, 0.018, 0.014, 1)
-editor.suggestions:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.7)
+iRC:StylePanelSurface(editor.suggestions, PALETTE.raised, PALETTE.edge)
 editor.suggestions:Hide()
 editor.suggestionButtons = {}
 for index = 1, 5 do
@@ -2333,10 +2164,7 @@ function editor:PaintContacts()
         if not row then
             row = CreateFrame("Frame", nil, contactsCard, "BackdropTemplate")
             row:SetHeight(72)
-            row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
-                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 8 })
-            row:SetBackdropColor(0.02, 0.018, 0.014, 0.9)
-            row:SetBackdropBorderColor(0.28, 0.23, 0.16, 0.8)
+            iRC:StylePanelSurface(row, PALETTE.content)
             row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
             row.name:SetPoint("TOPLEFT", 10, -10)
             row.note = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
@@ -2591,31 +2419,14 @@ do
     aboutGameVersion:SetText(iRC.GameVersionName or "")
     y = y - 20
 
-    local aboutDescription = aboutContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    aboutDescription:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 25, y)
-    aboutDescription:SetWidth(470)
-    aboutDescription:SetJustifyH("LEFT")
-    aboutDescription:SetWordWrap(true)
-    aboutDescription:SetText(L.ABOUT_DESCRIPTION)
-    local descriptionHeight = math.max(14, aboutDescription:GetStringHeight())
-    y = y - descriptionHeight - 8
-
-    local footerTop = y
-    local aboutFooter = CreateFrame("Frame", nil, aboutContent)
-    aboutFooter:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 0, footerTop)
-    aboutFooter:SetPoint("TOPRIGHT", aboutContent, "TOPRIGHT", 0, footerTop)
-    y = 0
-    _, y = CreateSectionHeader(aboutFooter, L.DISCORD_HEADER, y)
-    y = y - 2
-
-    local discordDescription = aboutFooter:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    discordDescription:SetPoint("TOPLEFT", aboutFooter, "TOPLEFT", 25, y)
-    discordDescription:SetText(L.DISCORD_LINK_MESSAGE)
-    y = y - 16
-
-    local discordBox = CreateFrame("EditBox", nil, aboutFooter, "InputBoxTemplate")
+    _, y = CreateInfoText(aboutContent, L.ABOUT_DESCRIPTION, y)
+    _, y = CreateSectionHeader(aboutContent, L.DISCORD_HEADER, y - 2)
+    _, y = CreateInfoText(aboutContent, L.DISCORD_LINK_MESSAGE, y, "GameFontDisableSmall")
+    local discordBox = CreateFrame("EditBox", nil, aboutContent, "BackdropTemplate")
     discordBox:SetSize(280, 22)
-    discordBox:SetPoint("TOPLEFT", aboutFooter, "TOPLEFT", 25, y)
+    discordBox:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 25, y)
+    iRC:StylePanelSurface(discordBox, PALETTE.raised)
+    discordBox:SetTextInsets(7, 7, 0, 0)
     discordBox:SetAutoFocus(false)
     discordBox:SetText(L.DISCORD_LINK)
     discordBox:SetFontObject(GameFontHighlight)
@@ -2627,24 +2438,50 @@ do
     discordBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     y = y - 30
 
-    _, y = CreateSectionHeader(aboutFooter, "Links", y)
-    _, y = CreateInfoText(aboutFooter, "GitHub: github.com/Crasling/iRCGuildConnect", y, "GameFontDisableSmall")
+    _, y = CreateSectionHeader(aboutContent, "Links", y)
+    _, y = CreateInfoText(aboutContent, "GitHub: github.com/Crasling/iRCGuildConnect", y, "GameFontDisableSmall")
 
     -- Translation credits are prepared here but intentionally hidden until
     -- iRC ships with additional maintained locales.
     local showTranslations = false
     if showTranslations then
-        _, y = CreateSectionHeader(aboutFooter, L.TRANSLATIONS_HEADER, y - 6)
-        _, y = CreateInfoText(aboutFooter, L.TRANSLATIONS_EMPTY, y, "GameFontDisableSmall")
+        _, y = CreateSectionHeader(aboutContent, L.TRANSLATIONS_HEADER, y - 6)
+        _, y = CreateInfoText(aboutContent, L.TRANSLATIONS_EMPTY, y, "GameFontDisableSmall")
     end
 
-    _, y = CreateSectionHeader(aboutFooter, L.DEVELOPER_HEADER, y - 6)
-    debugModeCheck, y = CreateSettingsCheckbox(aboutFooter, L.ENABLE_DEBUG_MODE, L.ENABLE_DEBUG_MODE_DESC, y,
+    _, y = CreateSectionHeader(aboutContent, L.DEVELOPER_HEADER, y - 6)
+    local debugModeCheck
+    debugModeCheck, y = CreateSettingsCheckbox(aboutContent, L.ENABLE_DEBUG_MODE, L.ENABLE_DEBUG_MODE_DESC, y,
         function() return iRC:GetSettings().debugMode end,
-        function(value) iRC:GetSettings().debugMode = value and true or false end)
-    local footerHeight = math.abs(y) + 20
-    aboutFooter:SetHeight(footerHeight)
-    aboutContent:SetHeight(math.abs(footerTop) + footerHeight)
+        function(value)
+            iRC:GetSettings().debugMode = value
+            refreshAboutBuildInfo()
+        end)
+
+    local buildInfo = CreateFrame("Frame", nil, aboutContent)
+    buildInfo:SetPoint("TOPLEFT", aboutContent, "TOPLEFT", 25, y - 4)
+    buildInfo:SetPoint("TOPRIGHT", aboutContent, "TOPRIGHT", -25, y - 4)
+    local buildRows = {
+        { L.ABOUT_GAME_VERSION, iRC.GameVersion },
+        { L.ABOUT_TOC_VERSION, iRC.GameTocVersion },
+        { L.ABOUT_BUILD_VERSION, iRC.GameBuild },
+        { L.ABOUT_BUILD_DATE, iRC.GameBuildDate },
+    }
+    local buildHeight = #buildRows * 16
+    buildInfo:SetHeight(buildHeight)
+    for index, row in ipairs(buildRows) do
+        local text = buildInfo:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        text:SetPoint("TOPLEFT", 0, -(index - 1) * 16)
+        text:SetText(iRC.Colors.iRC .. row[1] .. iRC.Colors.Reset .. tostring(row[2] or "N/A"))
+    end
+    local aboutHeight = -y + 20
+    refreshAboutBuildInfo = function()
+        debugModeCheck:Refresh()
+        local enabled = not not debugModeCheck:GetChecked()
+        buildInfo:SetShown(enabled)
+        aboutContent:SetHeight(aboutHeight + (enabled and buildHeight + 4 or 0))
+    end
+    refreshAboutBuildInfo()
 end
 
 local companionAddons = {
@@ -2701,10 +2538,7 @@ do
     statusPanel:SetPoint("TOPLEFT", guildFoundContent, "TOPLEFT", 12, y - 3)
     statusPanel:SetPoint("TOPRIGHT", guildFoundContent, "TOPRIGHT", -12, y - 3)
     statusPanel:SetHeight(54)
-    statusPanel:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    statusPanel:SetBackdropColor(0.035, 0.03, 0.025, 0.88)
-    statusPanel:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.50)
+    iRC:StylePanelSurface(statusPanel, PALETTE.raised)
     guildFoundStatus.protection = statusPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     guildFoundStatus.protection:SetJustifyH("CENTER")
     guildFoundStatus.exceptions = statusPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2750,10 +2584,7 @@ do
     itemListFrame:SetPoint("TOPLEFT", exceptionCard, "TOPLEFT", 12, exceptionY - 2)
     itemListFrame:SetPoint("TOPRIGHT", exceptionCard, "TOPRIGHT", -12, exceptionY - 2)
     itemListFrame:SetHeight(285)
-    itemListFrame:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    itemListFrame:SetBackdropColor(0.045, 0.038, 0.028, 0.92)
-    itemListFrame:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.78)
+    iRC:StylePanelSurface(itemListFrame, PALETTE.content)
     local itemScroll = CreateFrame("ScrollFrame", nil, itemListFrame, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(itemScroll)
     itemScroll:SetPoint("TOPLEFT", 8, -8)
@@ -2782,10 +2613,7 @@ do
         local categoryKey, itemCategoryKey, categorySetting = category.setting, category.key, category.setting
         local header = CreateFrame("Button", nil, itemContent, "BackdropTemplate")
         header:SetHeight(34)
-        header:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = 8, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
-        header:SetBackdropColor(0.10, 0.075, 0.04, 0.72)
-        header:SetBackdropBorderColor(0.34, 0.28, 0.20, 0.92)
+        iRC:StylePanelSurface(header, PALETTE.control, PALETTE.controlBorder)
         header.accent = header:CreateTexture(nil, "ARTWORK")
         header.accent:SetWidth(3)
         header.accent:SetPoint("TOPLEFT", header, "TOPLEFT", 4, -5)
@@ -3085,14 +2913,7 @@ do
     grantsBox:SetPoint("TOPLEFT", memberCard, "TOPLEFT", 18, memberY - 20)
     grantsBox:SetPoint("TOPRIGHT", memberCard, "TOPRIGHT", -18, memberY - 20)
     grantsBox:SetHeight(66)
-    grantsBox:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 9,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    grantsBox:SetBackdropColor(0.025, 0.022, 0.018, 0.98)
-    grantsBox:SetBackdropBorderColor(0.34, 0.28, 0.20, 0.95)
+    iRC:StylePanelSurface(grantsBox, PALETTE.content)
     local grantsScroll = CreateFrame("ScrollFrame", nil, grantsBox, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(grantsScroll)
     grantsScroll:SetPoint("TOPLEFT", grantsBox, "TOPLEFT", 7, -6)
@@ -3131,11 +2952,7 @@ do
     suggestions:SetPoint("TOPLEFT", memberSearch, "BOTTOMLEFT", 0, -2)
     suggestions:SetFrameStrata("FULLSCREEN_DIALOG")
     suggestions:SetFrameLevel(memberCard:GetFrameLevel() + 30)
-    suggestions:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    suggestions:SetBackdropColor(0.03, 0.025, 0.02, 0.99)
-    suggestions:SetBackdropBorderColor(ORANGE[1], ORANGE[2], ORANGE[3], 0.9)
+    iRC:StylePanelSurface(suggestions, PALETTE.raised, PALETTE.edge)
     suggestions:Hide()
     local suggestionButtons = {}
 
@@ -3247,12 +3064,7 @@ do
             if not button then
                 button = CreateFrame("Button", nil, grantsContent, "BackdropTemplate")
                 button:SetSize(238, 24)
-                button:SetBackdrop({
-                    bgFile = "Interface\\BUTTONS\\WHITE8X8",
-                    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                    edgeSize = 8,
-                    insets = { left = 2, right = 2, top = 2, bottom = 2 },
-                })
+                iRC:StylePanelSurface(button, PALETTE.control, PALETTE.controlBorder)
                 button.name = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 button.name:SetPoint("LEFT", button, "LEFT", 9, 0)
                 button.name:SetPoint("RIGHT", button, "RIGHT", -72, 0)
@@ -3384,10 +3196,7 @@ if iRC:IsTestAdmin() then
     onlineList:SetPoint("TOPLEFT", adminContent, "TOPLEFT", 20, y)
     onlineList:SetPoint("TOPRIGHT", adminContent, "TOPRIGHT", -15, y)
     onlineList:SetHeight(185)
-    onlineList:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    onlineList:SetBackdropColor(0.035, 0.035, 0.055, 0.94)
-    onlineList:SetBackdropBorderColor(0.34, 0.28, 0.20, 0.9)
+    iRC:StylePanelSurface(onlineList, PALETTE.content)
     local onlineHeader = CreateFrame("Frame", nil, onlineList)
     onlineHeader:SetPoint("TOPLEFT", onlineList, "TOPLEFT", 5, -4)
     onlineHeader:SetPoint("TOPRIGHT", onlineList, "TOPRIGHT", -24, -4)
@@ -3608,7 +3417,7 @@ local function RefreshGeneralNotificationAndAdminOptions()
     if generalContent.identityMainDropdown then generalContent.identityMainDropdown:Refresh() end
     hideChatIconCheck:Refresh()
     hideAllChatIconsCheck:Refresh()
-    if debugModeCheck then debugModeCheck:Refresh() end
+    refreshAboutBuildInfo()
     if testGuildMasterCheck then
         testGuildMasterCheck:Refresh()
         suppressWarningsCheck:Refresh()
@@ -3628,6 +3437,7 @@ local function RefreshGeneralNotificationAndAdminOptions()
     end
     minimapCheck:Refresh()
     if layerPanelCheck then layerPanelCheck:Refresh() end
+    if layerSwapHostCheck then layerSwapHostCheck:Refresh() end
     newMemberWelcomeCheck:Refresh()
     local notificationsEnabled = iRC:HasGuildPermission("notifications") and iRC:IsGuildConnectionActive()
     newMemberWelcomeCheck:SetEnabled(notificationsEnabled)
@@ -3663,9 +3473,6 @@ end
 local function Refresh()
     if diagnosticsEnabledCheck then diagnosticsEnabledCheck:Refresh() end
     local managementAvailable = CanUseManagementTools()
-    local canSwitchRulesView = managementAvailable or iRC:IsTestAdminGuildMaster()
-    RefreshRulesView(canSwitchRulesView)
-    LayoutSidebar(managementAvailable)
     if (selectedTab == 8 or selectedTab == 10 or selectedTab == 11) and not managementAvailable then ShowTab(2) end
     if guildFoundAuditText then
         local records = iRC.GetGuildFoundAuditRecords and iRC:GetGuildFoundAuditRecords() or {}
@@ -3699,122 +3506,10 @@ local function Refresh()
         exceptionsEnabled, "GUILDFOUND_STATUS_ENABLED", "GUILDFOUND_STATUS_DISABLED"))
     guildFoundStatus.access:SetText(guildFoundStatusText("GUILDFOUND_STATUS_ACCESS",
         managementAvailableForGuildFound, "GUILDFOUND_STATUS_AVAILABLE", "GUILDFOUND_STATUS_READ_ONLY"))
-    if connection then
-        if iRC:IsGuildConnectionActive() then
-            connectionStatus:SetText(iRC.Colors.Green .. "Connected" .. iRC.Colors.Reset)
-            connectionDetail:SetText("Guild: " .. iRC.Colors.Orange .. connection.guildName .. iRC.Colors.Reset
-                .. "  |  Sharing and checks are active.\n" .. GetRulesetMetadataText(connection))
-        else
-            connectionStatus:SetText(iRC.Colors.Yellow .. L.CONNECTION_STATUS_INACTIVE .. iRC.Colors.Reset)
-            connectionDetail:SetText(string.format(L.CONNECTION_DETAIL_INACTIVE,
-                iRC.Colors.Orange .. connection.guildName .. iRC.Colors.Reset)
-                .. "\n" .. GetRulesetMetadataText(connection))
-        end
-    else
-        connectionStatus:SetText(iRC.Colors.Red .. "No active guild connection" .. iRC.Colors.Reset)
-        connectionDetail:SetText("Join a guild to use shared progress and rules.")
-    end
+    if selectedTab == 2 and settingsFrame:IsShown() then refreshRelayOverview() end
     RefreshAllManagementConnectionCards(connection)
-    guildActivationCheck:Refresh()
-    raceRuleUI.lock:Refresh()
-    raceRuleUI.classLock:Refresh()
-    raceRuleUI.race:Refresh()
-    raceRuleUI.language:Refresh()
-    progressionModeDropdown:Refresh()
-    maxLevelProgressionDropdown:Refresh()
-    guildFoundTradeExceptionsCheck:Refresh()
     if refreshGuildFoundTradeItemList then refreshGuildFoundTradeItemList() end
-    guildMapRuleCheck:Refresh()
-    raceRuleUI.level60Message:Refresh()
-    levelAnnouncementDropdown:Refresh()
-    raceRuleUI.professionMessage:Refresh()
-    professionAnnouncementDropdown:Refresh()
-    raceRuleUI.deathMessage:Refresh()
-    raceRuleUI.groups:Refresh()
-    refreshingSameRaceLevel = true
-    sameRaceLevelSlider:SetValue(iRC:GetConnectionRules().sameRaceMinimumLevel or 1)
-    refreshingSameRaceLevel = false
-    raceRuleUI.level60Exception:Refresh()
-    guildGroupsOnlyCheck:Refresh()
-    refreshingGuildGroupsLevel = true
-    guildGroupsLevelSlider:SetValue(iRC:GetConnectionRules().guildGroupsMinimumLevel or 1)
-    refreshingGuildGroupsLevel = false
-    local isGuildMaster = connection and iRC:IsGuildMaster()
-    local canEditHomepage = guildActive and iRC:HasGuildPermission("homepage")
-    homepageDescriptionUI:Refresh(connection, canEditHomepage)
-    broadcastButton:SetEnabled(guildActive and true or false)
-    guildActivationCheck:SetEnabled(isGuildMaster and true or false)
-    local raceLockEnabled = guildActive and iRC:GetConnectionRules().raceLock == true
-    raceRuleUI.lock:SetEnabled(isGuildMaster and guildActive and true or false)
-    raceRuleUI.classLock:SetEnabled(isGuildMaster and guildActive and true or false)
-    if isGuildMaster and raceLockEnabled then
-        raceRuleUI.race:SetEnabled(true)
-    else
-        raceRuleUI.race:SetEnabled(false)
-    end
-    raceRuleUI.language:SetEnabled(isGuildMaster and raceLockEnabled and true or false)
-    if isGuildMaster and guildActive then
-        progressionModeDropdown:SetEnabled(true)
-    else
-        progressionModeDropdown:SetEnabled(false)
-    end
-    local maxLevelModeEnabled = isGuildMaster and guildActive and iRC:GetProgressionMode() == "SELF_FOUND"
-    maxLevelProgressionDropdown:SetEnabled(maxLevelModeEnabled and true or false)
-    local tradeExceptionsRuleEnabled = isGuildMaster and guildFoundPolicy
-    guildFoundTradeExceptionsCheck:SetEnabled(tradeExceptionsRuleEnabled and true or false)
-    guildMapRuleCheck:SetEnabled(isGuildMaster and guildActive and true or false)
-    raceRuleUI.level60Message:SetEnabled(isGuildMaster and guildActive and true or false)
-    if isGuildMaster and guildActive and iRC:GetConnectionRules().enableGuildLevel60Message then
-        levelAnnouncementDropdown:SetEnabled(true)
-    else
-        levelAnnouncementDropdown:SetEnabled(false)
-    end
-    raceRuleUI.professionMessage:SetEnabled(isGuildMaster and guildActive and true or false)
-    if isGuildMaster and guildActive and iRC:GetConnectionRules().enableGuildProfessionMessage then
-        professionAnnouncementDropdown:SetEnabled(true)
-    else
-        professionAnnouncementDropdown:SetEnabled(false)
-    end
-    local deathMessageAvailable = iRC:IsOfficialHardcoreRealm()
-    raceRuleUI.deathMessage:Show()
-    connectionContent:SetHeight(math.abs(deathMessageBottomY) + 20)
-    readOnlyRules:SetHeight(math.abs(deathMessageBottomY - rulesEditorTopY) + 24)
-    raceRuleUI.deathMessage:SetEnabled(deathMessageAvailable and isGuildMaster and guildActive and true or false)
-    raceRuleUI.groups:SetEnabled(isGuildMaster and raceLockEnabled and true or false)
-    local sameRaceExceptionEnabled = isGuildMaster and raceLockEnabled and iRC:GetConnectionRules().sameRaceGroupsOnly
-    sameRaceLevelSlider:SetEnabled(sameRaceExceptionEnabled and true or false)
-    local sameRaceLevelColor = sameRaceExceptionEnabled and iRC.ColorValues.Green or iRC.ColorValues.Gray
-    sameRaceLevelLabel:SetTextColor(sameRaceLevelColor[1], sameRaceLevelColor[2], sameRaceLevelColor[3])
-    raceRuleUI.level60Exception:SetEnabled(sameRaceExceptionEnabled and true or false)
-    guildGroupsOnlyCheck:SetEnabled(isGuildMaster and guildActive and true or false)
-    local guildGroupsLevelEnabled = isGuildMaster and guildActive and iRC:GetConnectionRules().guildGroupsOnly
-    guildGroupsLevelSlider:SetEnabled(guildGroupsLevelEnabled and true or false)
-    local guildGroupsLevelColor = guildGroupsLevelEnabled and iRC.ColorValues.Green or iRC.ColorValues.Gray
-    guildGroupsLevelLabel:SetTextColor(guildGroupsLevelColor[1], guildGroupsLevelColor[2], guildGroupsLevelColor[3])
-    local rules = iRC:GetConnectionRules()
-    SetRuleVisualState(guildActivationCheck, guildActive)
-    SetRuleVisualState(raceRuleUI.lock, rules.raceLock)
-    SetRuleVisualState(raceRuleUI.classLock, rules.classLock)
-    SetRuleVisualState(raceRuleUI.language, rules.raceLock and rules.nativeTongueOnly)
-    SetRuleVisualState(guildFoundTradeExceptionsCheck, rules.guildFoundTradeExceptions)
-    SetRuleVisualState(guildMapRuleCheck, rules.guildMapEnabled)
-    SetRuleVisualState(raceRuleUI.level60Message, rules.enableGuildLevel60Message)
-    SetRuleVisualState(raceRuleUI.professionMessage, rules.enableGuildProfessionMessage)
-    SetRuleVisualState(raceRuleUI.deathMessage, rules.enableGuildDeathMessage)
-    SetRuleVisualState(raceRuleUI.groups, rules.raceLock and rules.sameRaceGroupsOnly)
-    SetRuleVisualState(raceRuleUI.level60Exception, rules.raceLock and rules.sameRaceGroupsOnly and rules.allowLevel60MixedRaceGroups)
-    SetRuleVisualState(guildGroupsOnlyCheck, rules.guildGroupsOnly)
-    if not connection then
-        guildRulesStatus:SetText(iRC.Colors.Gray .. L.GUILD_STATUS_NO_GUILD .. iRC.Colors.Reset)
-    elseif not guildActive and isGuildMaster then
-        guildRulesStatus:SetText(iRC.Colors.Yellow .. L.GUILD_STATUS_GM_INACTIVE .. iRC.Colors.Reset)
-    elseif not guildActive then
-        guildRulesStatus:SetText(iRC.Colors.Yellow .. L.GUILD_STATUS_MEMBER_INACTIVE .. iRC.Colors.Reset)
-    elseif isGuildMaster then
-        guildRulesStatus:SetText(iRC.Colors.Green .. L.GUILD_STATUS_GM_ACTIVE .. iRC.Colors.Reset)
-    else
-        guildRulesStatus:SetText(iRC.Colors.Yellow .. L.GUILD_STATUS_MEMBER_ACTIVE .. iRC.Colors.Reset)
-    end
+    homepageDescriptionUI:Refresh(connection, guildActive and iRC:HasGuildPermission("homepage"))
     trollTalkCheck:Refresh()
     local isTroll = iRC.Roleplay and iRC.Roleplay:IsTroll()
     local isTauren = iRC.Roleplay and iRC.Roleplay:IsTauren()

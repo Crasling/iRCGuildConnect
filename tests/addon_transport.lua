@@ -225,6 +225,23 @@ assert(state:peer("Long Report Recipient"))
 state:advance(120)
 assert(state:whisper("CACHE_DATA\t8\trequest\tpart\t@s-18-3-10-0-pve", "Long Report Recipient", "iRCGridV1"),
     "long requested guild report transfers are independent of background peer freshness")
+
+state = client({})
+local progressReport = "PROGRESS\t2\tPVE\t1800000000-1\t1\t1\t\t62035+"
+assert(state.addon:AcceptIncomingAddonTraffic(state.addon.Prefix, progressReport, "GUILD", "Guild Member", "connection"),
+    "guild Legacy progress packets reach the connection dispatcher")
+
+state = client({ 3, 0 })
+local visibleMap = 1415
+state.addon.GuildMap = { GetLayerComparisonContext = function(_, target, distribution)
+    if target == "Nearby-Peer" and distribution == "WHISPER" then return visibleMap end
+end }
+local nearbyCheck = "SHARD_CHECK_REQUEST\t1415\t1\t2\t"
+assert(state:whisper(nearbyCheck, "Nearby-Peer", "iRCShardV1"), "a visible peer can be contacted directly")
+assert(state.addon:AcceptIncomingAddonTraffic("iRCShardV1", nearbyCheck, "WHISPER", "Nearby-Peer", "layer-confirmation"))
+visibleMap = 1416
+state:advance(1)
+assert(#state.attempts == 1 and #state.delivered == 0, "queued peer checks revalidate the visible peer and zone before sending")
 print("PASS: paced retries, secret guards, offline recovery, no blind probes, no routine layer whispers, and requested report transfers")
 
 state = client({})

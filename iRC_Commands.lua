@@ -22,6 +22,9 @@ SlashCmdList.IRC = function(message)
     elseif command == "guide" then
         iRC.Guide:Open()
 
+    elseif command == "layers" then
+        iRC.GuildMap:PrintWorldReferences()
+
     -- Keep familiar aliases so players do not need to remember whether the
     -- Blizzard panel calls them options or settings.
     elseif command == "options" or command == "settings" then

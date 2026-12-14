@@ -1,6 +1,7 @@
 -- Exercise the real money checkpoint handler across independent login sessions.
 local now, wallet, frame, timers, tickers, tickerIntervals, secret, moneyReads, playedRequests, cancelledTickers
 local monitoringActive, characterName
+local wallOrigin
 local logs, notices = {}, {}
 local addon = {
     Name = "iRC",
@@ -19,7 +20,7 @@ local addon = {
     Print = function(_, text) notices[#notices + 1] = text end,
 }
 function GetTime() return now end
-function time() return 1800000000 + math.floor(now) end
+function time() return wallOrigin + math.floor(now) end
 function GetMoney() moneyReads = moneyReads + 1; return wallet end
 function RequestTimePlayed() playedRequests = playedRequests + 1 end
 function UnitLevel() return 10 end
@@ -56,6 +57,7 @@ end
 local function fire(event, ...) frame.OnEvent(frame, event, ...) end
 local function session(money, saved, active, name)
     now, wallet, timers, tickers, tickerIntervals, secret, moneyReads = 0, money, {}, {}, {}, nil, 0
+    wallOrigin = 1800000000
     playedRequests, cancelledTickers = 0, 0
     notices = {}
     monitoringActive, characterName = active ~= false, name or "Checkpoint Tester"
@@ -301,12 +303,15 @@ assert(history.discrepancyReason == "MONEY_MISMATCH" and history.moneyBeforeDisc
     and history.moneyAfterDiscrepancy == 120 and history.moneyDiscrepancySilentAt == history.moneyDiscrepancyAt,
     "reactivation compares against the paused protected checkpoint and retains silent review evidence")
 local resumedCharacter = iRCCharDB
+local resumedLoginAt = time() + 1
 sync = session(120, resumedCharacter)
+wallOrigin = resumedLoginAt
 fire("PLAYER_LOGIN"); advance(6)
 history = iRCCharDB.guildFoundHistory
 fire("TIME_PLAYED_MSG", 20000, 200)
-assert(history.discrepancyReason == "PLAYED_GAP" and history.moneyDiscrepancySilentAt == history.moneyDiscrepancyAt,
-    "resumed played-time evidence stays silent across a reload before the reply arrives")
+assert(history.discrepancyReason == "MONEY_MISMATCH" and history.moneyDiscrepancySilentAt == history.moneyDiscrepancyAt,
+    "resumed playtime evidence cannot replace the original money incident")
+assert(history.playtimeReview.kind == "PLAYED_GAP", "resumed playtime is tracked independently")
 for index = logStart + 1, #logs do
     assert(not logs[index]:find("GF_AUDIT_VALIDATION", 1, true), "resume checks do not announce their comparison")
 end
@@ -317,37 +322,55 @@ sync = session(10, { guildFoundHistory = { money = 10, moneyMonitoringActive = t
     playedTotal = 100, playedExpectedAtExit = 100, playedExpectedAtExitAt = lastMonitoredLogoutAt } })
 fire("PLAYER_LOGIN"); advance(6)
 fire("TIME_PLAYED_MSG", 500, 100)
-assert(iRCCharDB.guildFoundHistory.discrepancyReason == "PLAYED_GAP",
-    "enabled Guild Found monitoring still detects an unexplained played-time gap")
-assert(iRCCharDB.guildFoundHistory.playedBeforeDiscrepancy == 100
-    and iRCCharDB.guildFoundHistory.playedAfterDiscrepancy == 500
-    and iRCCharDB.guildFoundHistory.playedBeforeDiscrepancyAt == lastMonitoredLogoutAt,
-    "played-gap evidence starts at the last monitored logout, not a thirty-minute-old periodic check")
+history = iRCCharDB.guildFoundHistory
+assert(history.playtimeReview.kind == "PLAYED_GAP" and not history.moneyDiscrepancyAt,
+    "an unexplained played-time gap goes to review while the character stays clean")
+assert(history.playtimeReview.expected == 106 and history.playtimeReview.actual == 500
+    and history.playtimeReview.referenceAt == lastMonitoredLogoutAt,
+    "the expected total includes this login and uses the dated logout checkpoint")
+advance(300)
+assert(sync:RequestHiddenTimePlayed())
+fire("TIME_PLAYED_MSG", 400, 100)
+assert(history.playtimeObservation.kind == "PLAYED_ROLLBACK" and history.playtimeReview.actual == 500,
+    "a backwards reading remains distinct from an outstanding gap")
+assert(history.playedTotal == 500, "a backwards reading cannot become the next baseline")
+advance(300)
+assert(sync:RequestHiddenTimePlayed())
+fire("TIME_PLAYED_MSG", 1100, 100)
+assert(history.playtimeReview.actual == 500,
+    "normal growth during the observed session does not replace the previous gap")
+advance(300)
+assert(sync:RequestHiddenTimePlayed())
+fire("TIME_PLAYED_MSG", 1521, 100)
+assert(history.playtimeReview.expected == 1400 and history.playtimeReview.actual == 1521,
+    "the later check allows observed session time before applying tolerance")
 
 -- Small differences in the server's played-time count do not create an alert.
 sync = session(10, { guildFoundHistory = { money = 10, moneyMonitoringActive = true,
     playedTotal = 100, playedExpectedAtExit = 100, playedExpectedAtExitAt = time() - 300 } })
 fire("PLAYER_LOGIN"); advance(6)
-fire("TIME_PLAYED_MSG", 220, 100)
-assert(not iRCCharDB.guildFoundHistory.moneyDiscrepancyAt,
+fire("TIME_PLAYED_MSG", 226, 100)
+assert(not iRCCharDB.guildFoundHistory.moneyDiscrepancyAt and not iRCCharDB.guildFoundHistory.playtimeReview,
     "a two-minute played-time difference is tolerated")
 sync = session(10, { guildFoundHistory = { money = 10, moneyMonitoringActive = true,
     playedTotal = 100, playedExpectedAtExit = 100, playedExpectedAtExitAt = time() - 300 } })
 fire("PLAYER_LOGIN"); advance(6)
-fire("TIME_PLAYED_MSG", 221, 100)
-assert(iRCCharDB.guildFoundHistory.discrepancyReason == "PLAYED_GAP",
+fire("TIME_PLAYED_MSG", 227, 100)
+assert(iRCCharDB.guildFoundHistory.playtimeReview.kind == "PLAYED_GAP",
     "a played-time difference beyond the tolerance is still reported")
 
 -- A routine /played reply cannot make an unrelated money mismatch look like a
 -- thirty-minute played-time discrepancy.
 sync = session(12, { guildFoundHistory = { money = 10, moneyMonitoringActive = true,
-    playedTotal = 100, playedPreviousTotal = 100, playedPreviousRecordedAt = time() - 1800 } })
+    playedTotal = 100, playedRecordedAt = time() - 1800 } })
 fire("PLAYER_LOGIN"); advance(6)
 history = iRCCharDB.guildFoundHistory
 assert(history.discrepancyReason == "MONEY_MISMATCH")
 fire("TIME_PLAYED_MSG", 1900, 100)
 assert(history.playedBeforeDiscrepancy == nil and history.playedAfterDiscrepancy == nil,
     "a money incident does not borrow a normal periodic played-time sample")
+assert(history.playtimeObservation.kind == "PLAYED_STALE" and not history.playtimeReview,
+    "an old saved sample with no exit checkpoint is context for officers, not a new gap")
 
 sync = session(0, nil, false)
 fire("PLAYER_LOGIN"); advance(2)
@@ -469,4 +492,34 @@ sync = session(10, nil, true, "Checkpoint Tester")
 fire("PLAYER_LOGIN"); advance(6)
 assert(#notices == 1, "ordinary members see no playtime diagnostic notices")
 CHAT_FRAMES, ChatFrame1, ChatFrame11, NUM_CHAT_WINDOWS = oldChatFrames, oldChat1, oldChat11, oldNumChatWindows
+
+local connection = { key = "guild", guildFoundRoster = {} }
+addon.IsGuildConnectionActive = function() return true end
+addon.GetConnection = function() return connection end
+addon.IsGuildMemberName = function() return true end
+addon.GetSettings = function() return {} end
+addon.SendAddonTraffic = function() return true end
+local counts = { [329] = "1,234", [330] = "--" }
+function GetStatistic(id) return counts[id] end
+sync = session(10)
+fire("PLAYER_LOGIN"); advance(6)
+history = iRCCharDB.guildFoundHistory
+assert(history.auctionEvidence.listings.before == 1234 and not history.auctionEvidence.purchases,
+    "an empty early read does not become an auction baseline")
+counts[329] = "1,2345"
+fire("TIME_PLAYED_MSG", 100, 10)
+assert(history.auctionEvidence.listings.at == 1800000005, "malformed grouping cannot replace a readable value")
+advance(300)
+assert(sync:RequestHiddenTimePlayed())
+counts[329], counts[330] = "1\194\160237", "0"
+fire("TIME_PLAYED_MSG", 400, 10)
+assert(history.auctionEvidence.listings.before == 1234 and history.auctionEvidence.listings.after == 1237
+    and history.auctionEvidence.listings.at == time() and history.auctionEvidence.purchases.before == 0
+    and not history.moneyDiscrepancyAt, "changes are advisory and zero counts are sampled after the login settling window")
+connection = { key = "other-guild", guildFoundRoster = {} }
+advance(300)
+assert(sync:RequestHiddenTimePlayed())
+counts[329] = 1238
+fire("TIME_PLAYED_MSG", 700, 10)
+assert(history.auctionEvidence.listings.before == 1238, "auction counters start a fresh baseline in another guild")
 print("Guild Found money tests passed: per-character isolation, inactive guards, timer cancellation, late replies, activation, money/played discrepancies, and checkpoint lifecycle.")

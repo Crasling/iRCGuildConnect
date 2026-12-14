@@ -114,6 +114,12 @@ local env = setmetatable({ iRC = addon, L = locale, ORANGE = { 1, 0.6, 0.1 },
         local card = widget(parent); card:SetHeight(120); return card, -70
     end,
 }, { __index = _G })
+local core = assert(io.open("iRC_Core.lua"))
+local coreSource = core:read("*a"); core:close()
+local paletteStart = assert(coreSource:find("local PANEL_BACKDROP", 1, true))
+local paletteEnd = assert(coreSource:find("function iRC:StyleScrollFrame", paletteStart, true))
+assert(load(coreSource:sub(paletteStart, paletteEnd - 1), "shared panel style", "t", env))()
+env.PALETTE = addon.PanelColors
 local sourceFile = assert(io.open("iRC_Options.lua", "r"))
 local source = sourceFile:read("*a"); sourceFile:close()
 local first = assert(source:find("(function()\nlocal editor = homepageDescriptionUI", 1, true))

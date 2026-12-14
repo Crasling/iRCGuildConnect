@@ -826,7 +826,7 @@ function iRC:SetGuildContactNote(name, note)
     detail.updatedAt = math.max(math.floor(tonumber(detail.updatedAt) or 0) + 1, now)
     connection.guildContactDetails[fullName] = detail
     self:RecordManagementConnectionStatus("homepage", self:GetPlayerName(), detail.updatedAt,
-        self:GetPlayerName(), detail.updatedAt)
+        self:GetPlayerName(), detail.updatedAt, "guildContactNotes")
     self:SendGuildContactMetadata(nil, fullName, true)
     if self.RefreshOptionsIfShown then self:RefreshOptionsIfShown() end
     return true
@@ -1240,6 +1240,7 @@ function iRC:StoreOfficerIncident(record)
         players = type(record.players) == "table" and cleanWireText(table.concat(record.players, ", "), 100)
             or cleanWireText(record.players, 100),
         reason = cleanWireText(record.reason, 160),
+        relayedBy = record.relayedBy,
         receivedAt = time(),
     }
     while #connection.officerIncidents > 100 do table.remove(connection.officerIncidents, 1) end
@@ -1345,7 +1346,11 @@ local function handleMessage(prefix, message, distribution, sender)
     -- storage. Route them early so this already-large dispatcher stays focused
     -- on connection state.
     if kind == "RECRUIT_STATUS" or kind == "RECRUIT_REQUEST" then
-        if iRC.Recruitment and iRC:IsGuildMemberName(sender) then iRC.Recruitment:ReceiveSync(parts, sender) end
+        if iRC.Recruitment and iRC:IsGuildMemberName(sender) and iRC.Recruitment:ReceiveSync(parts, sender)
+            and kind == "RECRUIT_STATUS" and iRC.RecordRelayReceipt then
+            local source = cleanWireText(parts[6], 80)
+            iRC:RecordRelayReceipt("recruitment", sender, source ~= "" and source or sender, tonumber(parts[5]))
+        end
         return
     end
     if kind == "PROGRESS" then
@@ -1356,7 +1361,14 @@ local function handleMessage(prefix, message, distribution, sender)
     end
     if kind == "IDENT_EVENT" or kind == "IDENT_REQUEST" or kind == "IDENT_MEMBER" or kind == "IDENT_ADMIN_MEMBER"
         or kind == "IDENT_LINK_REQUEST" or kind == "IDENT_LINK_DECLINE" then
-        if iRC.Identity and iRC:IsGuildMemberName(sender) then iRC.Identity:ReceiveSync(parts, sender) end
+        if iRC.Identity and iRC:IsGuildMemberName(sender) and iRC.Identity:ReceiveSync(parts, sender)
+            and iRC.RecordRelayReceipt then
+            if kind == "IDENT_EVENT" then
+                iRC:RecordRelayReceipt("guildLog", sender, nil, tonumber(parts[4]))
+            elseif kind == "IDENT_MEMBER" or kind == "IDENT_ADMIN_MEMBER" then
+                iRC:RecordRelayReceipt("identity", sender, sender, tonumber(parts[3]))
+            end
+        end
         return
     end
     if isUnchangedManagementPacket(parts) then return end
@@ -1382,6 +1394,7 @@ local function handleMessage(prefix, message, distribution, sender)
         incomingTimestamp = math.floor(incomingTimestamp)
         if incomingTimestamp <= savedTimestamp or incomingTimestamp > time() + 300 or source == "" then return end
         local changed = iRC:SetGuildConnectionActive(active, true, incomingTimestamp, source)
+        iRC:RecordManagementConnectionStatus("activation", source, incomingTimestamp, sender)
         if active and changed then scheduleHello(nil, 3) end
         iRC:DebugMsg(iRC:Text("GUILD_ACTIVATION_RECEIVED", sender, active and iRC:Text("GUILD_ACTIVE") or iRC:Text("GUILD_INACTIVE")), 3)
         return
@@ -1422,6 +1435,7 @@ local function handleMessage(prefix, message, distribution, sender)
         local profile = profileFromWire(parts, 3)
         if profile and iRC:NormalizeName(profile.name) == iRC:NormalizeName(sender) then
             iRC:StoreMemberProfile(profile)
+            if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("presence", sender, sender) end
             summarizeProfileDebug(sender)
             iRC:UploadOfficerIncidentsToGM(sender)
             iRC:UploadGuildFoundAudit(sender)
@@ -1452,7 +1466,7 @@ local function handleMessage(prefix, message, distribution, sender)
             if not seenGroupViolations[violationId] then
                 seenGroupViolations[violationId] = true
                 iRC:StoreOfficerIncident({
-                    id = violationId, reporter = sender, occurredAt = occurredAt,
+                    id = violationId, reporter = sender, relayedBy = sender, occurredAt = occurredAt,
                     instanceName = instanceName, players = players,
                 })
                 if iRC:IsAutomaticWarningEnabled("OFFICER") then
@@ -1493,6 +1507,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and occurredAt <= time() + 300 and occurredAt >= time() - 86400 then
             iRC:StoreOfficerIncident({
                 id = cleanWireText(parts[3], 70), reporter = cleanWireText(parts[4], 60),
+                relayedBy = sender,
                 occurredAt = occurredAt, instanceName = cleanWireText(parts[6], 45),
                 players = cleanWireText(parts[7], 60),
             })
@@ -1509,7 +1524,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and timestamp >= math.floor(tonumber(connection.guildMasterRankTimestamp) or 0) then
             connection.guildMasterRank = math.floor(value)
             connection.guildMasterRankTimestamp = math.floor(timestamp)
-            iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now)
+            iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now, "guildMasterRank")
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
         end
@@ -1532,7 +1547,7 @@ local function handleMessage(prefix, message, distribution, sender)
                     connection.rankPermissions[key] = values[index]
                 end
                 connection.rankPermissionsTimestamp = math.floor(timestamp)
-                iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now)
+                iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now, "rankPermissions")
                 if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
                 if iRC.ConnectionDashboard then iRC.ConnectionDashboard:RefreshIfShown() end
             end
@@ -1627,7 +1642,7 @@ local function handleMessage(prefix, message, distribution, sender)
                 timestamp = math.floor(timestamp), source = source,
                 notePermissionsTimestamp = current and current.notePermissionsTimestamp,
             }
-            iRC:RecordManagementConnectionStatus("permissions", source, timestamp, sender, now)
+            iRC:RecordManagementConnectionStatus("permissions", source, timestamp, sender, now, "memberPermissions")
             if key == iRC:NormalizeName(iRC:GetPlayerName()) and connection.rulesBootstrap == true
                 and iRC:CanAutomaticallyEstablishGuildRules() and iRC.ScheduleNewGuildActivation then
                 iRC:ScheduleNewGuildActivation(0)
@@ -1715,7 +1730,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
             and editedBy ~= "" and checksum == rulesBackupChecksum(value .. SEP .. timestamp .. SEP .. editedBy) then
             saved.text, saved.timestamp, saved.editedBy = value, math.floor(timestamp), editedBy
-            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time())
+            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageDescription")
             scheduleReceivedManagementUIRefresh()
             if iRC.RaceGrid then
                 if iRC.RaceGrid.MarkLocalReportDirty then iRC.RaceGrid:MarkLocalReportDirty() end
@@ -1733,7 +1748,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
             and editedBy ~= "" and checksum == rulesBackupChecksum(table.concat({ icon, timestamp, editedBy }, SEP)) then
             saved.icon, saved.timestamp, saved.editedBy = icon, math.floor(timestamp), editedBy
-            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time())
+            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageIcon")
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.RaceGrid then
                 if iRC.RaceGrid.MarkLocalReportDirty then iRC.RaceGrid:MarkLocalReportDirty() end
@@ -1757,7 +1772,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and editedBy ~= "" and checksum == rulesBackupChecksum(fingerprint) then
             saved.mode, saved.minLevel, saved.maxLevel = mode, minLevel, maxLevel
             saved.timestamp, saved.editedBy = math.floor(timestamp), editedBy
-            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time())
+            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageClasses")
             scheduleReceivedManagementUIRefresh()
             if iRC.RaceGrid then
                 if iRC.RaceGrid.MarkLocalReportDirty then iRC.RaceGrid:MarkLocalReportDirty() end
@@ -1777,7 +1792,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
             and editedBy ~= "" and checksum == rulesBackupChecksum(fingerprint) then
             saved.tag, saved.timestamp, saved.editedBy = tag, math.floor(timestamp), editedBy
-            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time())
+            iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageTag")
             scheduleReceivedManagementUIRefresh()
             if iRC.RaceGrid then
                 if iRC.RaceGrid.MarkLocalReportDirty then iRC.RaceGrid:MarkLocalReportDirty() end
@@ -1799,7 +1814,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and source ~= "" and checksum == rulesBackupChecksum(contacts .. SEP .. timestamp .. SEP .. source) then
             connection.rules.guildContacts = contacts
             connection.guildContactsTimestamp, connection.guildContactsSource = math.floor(timestamp), source
-            iRC:RecordManagementConnectionStatus("homepage", source, timestamp, sender, time())
+            iRC:RecordManagementConnectionStatus("homepage", source, timestamp, sender, time(), "guildContacts")
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.RaceGrid then
                 if iRC.RaceGrid.MarkLocalReportDirty then iRC.RaceGrid:MarkLocalReportDirty() end
@@ -1823,7 +1838,7 @@ local function handleMessage(prefix, message, distribution, sender)
             if not current or updatedAt > math.floor(tonumber(current.updatedAt) or 0) then
                 connection.guildContactDetails[name] = { addedAt = math.floor(addedAt), addedBy = addedBy,
                     updatedAt = math.floor(updatedAt), note = note }
-                iRC:RecordManagementConnectionStatus("homepage", sender, updatedAt, sender, now)
+                iRC:RecordManagementConnectionStatus("homepage", sender, updatedAt, sender, now, "guildContactNotes")
                 if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             end
         end

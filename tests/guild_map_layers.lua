@@ -1,4 +1,5 @@
 -- Run from the addon directory. All unit data, clocks, and transports are mocked.
+unpack = unpack or table.unpack
 local root = ""
 local now, combat, lockdown, identitySecret = 100, false, false, false
 local guidReads, requests, broadcasts, transitions = 0, {}, {}, 0
@@ -201,9 +202,12 @@ local function widget()
     local item = { scripts = {} }
     function item:SetScript(event, callback) self.scripts[event] = callback end
     function item:SetShown(value) self.shown = value end
+    function item:SetText(value) self.text = value end
+    function item:SetFont(_, size) self.fontSize = size end
     function item:CreateFontString() return widget() end
     function item:EnableMouse() end
     function item:RegisterForDrag() end
+    function item:StartMoving() end
     function item:ClearAllPoints() end
     return setmetatable(item, { __index = function(_, method)
         if method:match("^Set") then return function() end end
@@ -263,8 +267,10 @@ function addon:IsLowTrafficMode() return false end
 function GetInstanceInfo() return "World", "none" end
 C_Map.GetPlayerMapPosition = function() return { GetXY = function() return 0.4, 0.5 end } end
 local mapPackets = {}
-function addon:SendAddonTraffic(_, message)
+local sentTo, sentVia
+function addon:SendAddonTraffic(_, message, distribution, target)
     mapPackets[#mapPackets + 1] = message
+    sentTo, sentVia = target, distribution
     return true
 end
 assert(map:BroadcastPosition(true) and #mapPackets == 1 and mapPackets[1] == "MAP_POS\t1\t1415\t4000\t5000",
@@ -273,4 +279,538 @@ events.scripts.OnEvent(events, "CHAT_MSG_ADDON", addon.Prefix, "MAP_LAYER\t2\t14
 assert(not map:GetUserLayer("Guild Peer"), "an older client's layer report cannot repopulate the disabled display")
 events.scripts.OnEvent(events, "CHAT_MSG_ADDON", addon.Prefix, "MAP_POS\t1\t1415\t4000\t5000", "GUILD", "Guild Peer")
 assert(map.positions["guild peer"].x == 0.4, "Forever still receives normal guild map positions")
-print("PASS: Forever disables layer scans and estimates while preserving guild position sharing")
+print("PASS: Forever skips the old shared layer reader and preserves guild position sharing")
+
+-- Enable the new local reader on the same client with sharing still disabled.
+addon.GameBuild = "71091"
+assert(loadfile(root .. "Localization/enUS.lua"))("iRC", private)
+assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+assert(loadfile(root .. "iRC_LayerPanel.lua"))("iRC", private)
+GameFontNormalLarge = { GetFont = function() return "Fonts\\FRIZQT__.TTF" end }
+function CreateFrame(kind, name)
+    if kind == "Frame" and not name then return createEventFrame() end
+    local item = widget()
+    if name == "iRCLocalLayerPanel" then panel = item end
+    return item
+end
+local worldMap, otherZoneUnit = 1415, nil
+C_Map.GetBestMapForUnit = function(unit) return unit == otherZoneUnit and 1416 or worldMap end
+C_ChatInfo = { RegisterAddonMessagePrefix = function() return 0 end }
+timers, guids = {}, {}
+assert(loadfile(root .. "iRC_GuildMap.lua"))("iRC", private)
+map, events = addon.GuildMap, frames[#frames]
+local function fire(event, ...)
+    assert(events.events[event], event .. " must be registered")
+    events.scripts.OnEvent(events, event, ...)
+end
+fire("PLAYER_LOGIN")
+fire("ADDON_LOADED", addon.Name)
+fire("PLAYER_ENTERING_WORLD")
+assert(panel.value.text == "Detecting layer" and panel.value.fontSize == 14,
+    "login shows a compact status until NPCs confirm a layer")
+advance(1.3)
+assert(panel.shown and panel.value.text == "Detecting layer")
+guids.target = "Creature-0-9321-1-8001-100-1"
+guids.mouseover = guids.target
+fire("PLAYER_TARGET_CHANGED")
+fire("UPDATE_MOUSEOVER_UNIT")
+assert(panel.value.text == "Detecting layer", "one NPC cannot confirm a reading by appearing on two unit tokens")
+guids.mouseover = secretValue
+fire("UPDATE_MOUSEOVER_UNIT")
+guids.softfriend = "Player-0-123"
+fire("PLAYER_SOFT_FRIEND_CHANGED")
+guids.softfriend = "Creature-0-2326-1-8002-100-2"
+otherZoneUnit = "softfriend"
+fire("PLAYER_SOFT_FRIEND_CHANGED")
+assert(panel.value.text == "Detecting layer", "secret, player, and neighboring zone GUIDs provide no evidence")
+otherZoneUnit = nil
+fire("PLAYER_SOFT_FRIEND_CHANGED")
+assert(panel.value.text == "Current layer", "the first confirmed reading is current without a shard move")
+assert(not map:GetLocalLayer() and not map:BroadcastLocalLayer(true),
+    "local readings remain separate from shareable world references")
+readsBefore, requestsBefore, broadcastsBefore = guidReads, #requests, #broadcasts
+fire("PLAYER_TARGET_CHANGED")
+assert(guidReads == readsBefore, "established readings stop querying GUIDs until context changes")
+
+fire("SHARD_TRANSFER")
+fire("PLAYER_ENTERING_WORLD")
+assert(panel.value.text == "Detecting layer", "a transfer waits for fresh NPCs")
+advance(3.3)
+assert(panel.value.text == "Detecting layer", "pre-transfer NPCs cannot confirm the new reading")
+guids.softfriend = "Creature-0-9321-1-8003-100-3"
+guids.nameplate1 = "Vehicle-0-4312-1-8004-100-4"
+C_NamePlate = { GetNamePlates = function() return {{ namePlateUnitToken = "nameplate1" }} end }
+assert(map:RefreshLocalLayerEvidence() and panel.value.text == "Layer changed",
+    "a fresh soft target and nameplate confirm the post-transfer reading")
+advance(4.9)
+assert(panel.value.text == "Layer changed", "the status stays for five seconds after confirmation")
+advance(0.15)
+assert(panel.value.text == "Current layer", "the panel returns to current without a new unit event")
+assert(#requests == requestsBefore and #broadcasts == broadcastsBefore and transitions == 2,
+    "the new reader sends no layer queries, observations, or transitions")
+local rows = addon.LocalLayerReader:GetLayerReferenceRows(worldMap, now)
+assert(#rows == 2 and rows[1].number == 1 and rows[2].number == 2 and rows[1].matches[2] and rows[2].matches[1],
+    "references link potential matches even when the LayerSwap IDs differ")
+assert(#addon.LocalLayerReader:GetLayerReferenceRows(worldMap + 1, now) == 0
+    and #addon.LocalLayerReader:GetLayerReferenceRows(worldMap, now + 3601) == 0,
+    "comparison includes only recent references from the requested zone")
+
+local swapActions = {}
+local layerSwapLoaded, layerSwapVersion, restricted = false, "1.14.83", true
+C_AddOns = {
+    IsAddOnLoaded = function(name) return name == "LayerSwap" and layerSwapLoaded end,
+    GetAddOnMetadata = function() return layerSwapVersion end,
+}
+C_ChatInfo.AreOutgoingAddonChatMessagesRestricted = function() return restricted end
+C_ChatInfo.SendAddonMessage = function() error("iRC must not send LayerSwap requests itself") end
+C_FriendList = {
+    SendWho = function() error("LayerSwap owns the player search") end,
+    GetNumWhoResults = function() return 0 end,
+    GetWhoInfo = function() end,
+}
+function LayerSwap_SwapKey() error("The swap binding can open General chat on a retry") end
+SlashCmdList = { LAYERSWAP = function(action) swapActions[#swapActions + 1] = action end }
+assert(loadfile(root .. "iRC_Commands.lua"))("iRC", private)
+local report, originalPrint = {}, addon.Print
+function addon:Print(message) report[#report + 1] = message end
+SlashCmdList.IRC("layers")
+addon.Print = originalPrint
+assert(report[1] == addon.L.LAYER_WORLD_REFERENCES_ZONE
+    and report[2] == "Layer 1 - 2326-1-1415 [LayerSwap 2326-8002], 9321-1-1415 [LayerSwap 9321-8001] (possible match with Layer 2)"
+    and report[3] == "Layer 2 - 4312-1-1415 [LayerSwap 4312-8004], 9321-1-1415 [LayerSwap 9321-8003] (possible match with Layer 1)"
+    and report[4] == addon.L.LAYER_WORLD_REFERENCE_LIMIT and #report == 4,
+    "the layers command shows both references from each NPC and explains possible matches")
+local function clickSwap()
+    panel.scripts.OnMouseDown(panel, "LeftButton")
+    panel.scripts.OnMouseUp(panel, "LeftButton")
+end
+local tooltipLines, tooltipLineCount = {}, 0
+GameTooltip = {
+    SetOwner = function() tooltipLines, tooltipLineCount = {}, 0 end,
+    SetText = function() end,
+    AddLine = function(_, line)
+        tooltipLineCount = tooltipLineCount + 1
+        tooltipLines[line] = tooltipLineCount
+    end,
+    Show = function() end,
+}
+panel.scripts.OnEnter(panel)
+clickSwap()
+assert(tooltipLines[addon.L.LAYER_SWAP_REQUIRES_ADDON] and not tooltipLines[addon.L.LAYER_SWAP_CLICK]
+    and not tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC] and #swapActions == 0,
+    "without LayerSwap, the tooltip shows only the swap requirement and clicking does nothing")
+layerSwapLoaded, layerSwapVersion = true, "1.11"
+clickSwap()
+assert(#swapActions == 0, "an older chat-based version cannot request a swap from iRC")
+layerSwapVersion, restricted = "1.14.83", false
+clickSwap()
+assert(#swapActions == 0, "clients without LayerSwap's quiet search route cannot open a draft")
+restricted = true
+panel.scripts.OnEnter(panel)
+clickSwap()
+assert(tooltipLines[addon.L.LAYER_SWAP_CLICK] and not tooltipLines[addon.L.LAYER_SWAP_REQUIRES_ADDON]
+    and table.concat(swapActions, ",") == "swap",
+    "a compatible loaded addon offers the quiet swap command only")
+assert(tooltipLines[addon.L.LAYER_LOCAL_READING_DESC] < tooltipLines[addon.L.LAYER_SWAP_TOOLTIP_HEADER]
+    and tooltipLines[addon.L.LAYER_WORLD_DATA_HEADER] < tooltipLines["4312-1-1415, 9321-1-1415"]
+    and tooltipLines["4312-1-1415, 9321-1-1415"] < tooltipLines[addon.L.LAYER_WORLD_COMPARE_COMMAND]
+    and tooltipLines[addon.L.LAYER_SWAP_TOOLTIP_HEADER] < tooltipLines[addon.L.LAYER_SWAP_CLICK]
+    and tooltipLines[addon.L.LAYER_SWAP_CLICK] < tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC]
+    and tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC] < tooltipLines[addon.L.LAYER_LOCAL_COMPARE_HEADER]
+    and tooltipLines[addon.L.LAYER_LOCAL_COMPARE_DESC] < tooltipLines[addon.L.LAYER_PANEL_CONTROLS_HEADER]
+    and tooltipLines[addon.L.LAYER_PANEL_CONTROLS_HEADER] < tooltipLines[addon.L.LAYER_PANEL_VISIBILITY],
+    "the tooltip groups swap, matching, and panel controls below the current reading")
+local zoneRecord = { start = time() - 747, moves = {} }
+for index = 1, 10 do zoneRecord.moves[index] = zoneRecord.start + index - 1 end
+LayerSwapDB = { limit = { who = addon:GetPlayerName(), zones = { [tostring(worldMap)] = zoneRecord } } }
+local ticker
+C_Timer.NewTicker = function(delay, callback)
+    assert(delay == 1)
+    ticker = { run = callback, Cancel = function(self) self.cancelled = true end }
+    return ticker
+end
+GameTooltip.IsOwned = function(_, owner) return owner == panel end
+function panel:IsShown() return self.shown end
+panel.scripts.OnEnter(panel)
+assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 33)]
+    and not tooltipLines[addon.L.LAYER_SWAP_CLICK], "the tooltip shows the current zone's recorded cooldown")
+clickSwap()
+assert(#swapActions == 1, "an exhausted zone does not send another LayerSwap request")
+advance(1)
+ticker.run()
+assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 32)], "the countdown updates while hovering")
+local compatible, otherZoneCooldown = addon.LayerPanelActions:GetSwapAvailability(worldMap + 1)
+assert(compatible and not otherZoneCooldown, "another zone has its own swap limit")
+layerSwapVersion = "1.14.84"
+assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == nil,
+    "an unverified LayerSwap version keeps control of its cooldown")
+layerSwapVersion = "1.14.83"
+zoneRecord.start = time() - 3599
+advance(1)
+ticker.run()
+assert(ticker.cancelled and tooltipLines[addon.L.LAYER_SWAP_CLICK], "after the cooldown the swap action returns")
+zoneRecord.hold = time() + 135
+assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(2, 15),
+    "a confirmed LayerSwap hold also shows its remaining time")
+zoneRecord.unsure = true
+assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == nil,
+    "an uncertain LayerSwap hold does not block requests")
+LayerSwapDB, C_Timer.NewTicker = nil, nil
+GameTooltip = nil
+panel.scripts.OnMouseDown(panel, "LeftButton")
+panel.scripts.OnDragStart(panel)
+panel.scripts.OnMouseUp(panel, "LeftButton")
+assert(#swapActions == 1, "dragging the panel never requests a swap")
+
+local phase, peerShard, partySize = nil, false, 1
+function IsInRaid() return false end
+function GetNumSubgroupMembers() return partySize end
+function UnitIsVisible(unit) return unit == "party1" end
+function UnitInPartyShard(unit) return unit == "player" or peerShard end
+function UnitPhaseReason() return phase end
+function UnitName(unit)
+    if unit == "party1" then return "Nearby", "Peer" end
+    return "Local", "Paladin"
+end
+assert(map:RefreshLayerGroup())
+local function confirmation(kind, request, number, recipient)
+    fire("CHAT_MSG_ADDON", "iRCShardV1",
+        table.concat({ kind, worldMap, request, number, recipient or "" }, "\t"), "PARTY", "Nearby Peer")
+end
+local own = addon:NormalizeName(addon:GetPlayerName())
+local messagesBefore = #mapPackets
+panel.scripts.OnEnter(panel)
+panel.scripts.OnEnter(panel)
+assert(#mapPackets == messagesBefore + 1 and mapPackets[#mapPackets]:match("^SHARD_CHECK_REQUEST"),
+    "hover asks the group once per cooldown")
+confirmation("SHARD_CHECK_REPLY", 1, 1, own)
+advance(1.1)
+assert(panel.value.text == "Current layer" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 2
+    and #mapPackets == messagesBefore + 1,
+    "a reply from another shard cannot change the layer number")
+advance(15)
+panel.scripts.OnEnter(panel)
+peerShard, phase = true, 1
+confirmation("SHARD_CHECK_REPLY", 2, 1, own)
+phase = nil
+confirmation("SHARD_CHECK_REPLY", 1, 1, own)
+assert(not addon.LocalLayerReader:GetReading(worldMap).peerConfirmed)
+confirmation("SHARD_CHECK_REPLY", 2, 1, own)
+advance(1.1)
+assert(panel.value.text == "Current layer" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 1
+    and addon.LocalLayerReader:GetReading(worldMap).peerConfirmed
+    and mapPackets[#mapPackets]:match("^SHARD_CHECK_RESULT"),
+    "same-layer iRC peers agree on a number and distribute it back to participants")
+
+worldMap = 1416
+fire("ZONE_CHANGED_NEW_AREA")
+assert(panel.value.text == "Detecting layer", "a different zone discards the previous layer reading")
+combat = true
+readsBefore = guidReads
+advance(1.3)
+fire("PLAYER_TARGET_CHANGED")
+assert(guidReads == readsBefore, "no layer GUIDs are read in combat")
+combat, insideInstance = false, true
+map:UpdateLocalLayerDisplay()
+assert(not panel.shown and not map:RefreshLocalLayerEvidence(), "the local reader is hidden in instances")
+insideInstance = false
+map:SetLayerPanelShown(false)
+assert(not panel.shown and not map:RefreshLocalLayerEvidence(), "a hidden Forever panel does not scan")
+map:SetLayerPanelShown(true)
+assert(panel.shown, "the personal visibility toggle restores the local panel")
+
+local lateMapReader = addon.LocalLayerReader
+lateMapReader:Reset(nil, now, "world")
+lateMapReader:Reset(nil, now, "transfer")
+lateMapReader:Reset(1416, now + 2, "zone")
+assert(lateMapReader:GetStatus(1416, now + 2) == "transfer", "a delayed player map does not discard the transfer")
+assert(not lateMapReader:Observe(1416, "late1", 1, now + 4))
+assert(lateMapReader:Observe(1416, "late2", 2, now + 4) and lateMapReader:GetStatus(1416, now + 4) == "new")
+
+partySize = 0
+assert(map:RefreshLayerGroup())
+local visibleUnit = "mouseover"
+local friendly, attackable = true, false
+function UnitIsPlayer(unit) return unit == visibleUnit end
+function UnitIsVisible(unit) return unit == visibleUnit end
+function UnitIsFriend(player, unit) return player == "player" and unit == visibleUnit and friendly end
+function UnitCanAttack(player, unit) return player == "player" and unit == visibleUnit and attackable end
+local unitName = UnitName
+function UnitName(unit)
+    if unit == visibleUnit then return "Nearby", "Peer" end
+    return unitName(unit)
+end
+local function whisperConfirmation(kind, request, number, sender, recipient)
+    fire("CHAT_MSG_ADDON", "iRCShardV1",
+        table.concat({ kind, worldMap, request, number, recipient or "" }, "\t"), "WHISPER", sender)
+end
+
+local packetsBefore = #mapPackets
+friendly = false
+fire("UPDATE_MOUSEOVER_UNIT")
+whisperConfirmation("SHARD_CHECK_REQUEST", 19, 1, "Nearby Peer")
+assert(#mapPackets == packetsBefore, "iRC neither asks nor replies to a non-friendly player")
+friendly, attackable = true, true
+fire("UPDATE_MOUSEOVER_UNIT")
+assert(#mapPackets == packetsBefore, "an attackable player cannot be asked even if friendly")
+attackable = secretValue
+fire("UPDATE_MOUSEOVER_UNIT")
+assert(#mapPackets == packetsBefore, "unreadable hostility cannot open a comparison")
+attackable = false
+fire("UPDATE_MOUSEOVER_UNIT")
+local checkID = tonumber(mapPackets[#mapPackets]:match("^SHARD_CHECK_REQUEST\t%d+\t(%d+)"))
+assert(checkID and sentVia == "WHISPER" and sentTo == "Nearby-Peer" and #mapPackets == packetsBefore + 1,
+    "hovering an ungrouped player uses a directed addon message to the visible character")
+fire("UPDATE_MOUSEOVER_UNIT")
+whisperConfirmation("SHARD_CHECK_REPLY", checkID, 1, "Different Player", own)
+advance(1.1)
+assert(#mapPackets == packetsBefore + 1 and not lateMapReader:GetReading(worldMap).peerConfirmed,
+    "an unrelated sender cannot confirm the check and repeated hovers are throttled")
+
+visibleUnit = "nameplate1"
+packetsBefore = #mapPackets
+whisperConfirmation("SHARD_CHECK_REQUEST", 20, 1, "Nearby Peer")
+assert(#mapPackets == packetsBefore + 1 and sentTo == "Nearby-Peer"
+    and mapPackets[#mapPackets]:match("^SHARD_CHECK_REPLY"), "an ungrouped player can answer through a visible nameplate")
+friendly = false
+whisperConfirmation("SHARD_CHECK_RESULT", 20, 1, "Nearby Peer")
+assert(not lateMapReader:GetReading(worldMap).peerConfirmed, "a peer must still be friendly when the result arrives")
+friendly, visibleUnit = true, nil
+whisperConfirmation("SHARD_CHECK_RESULT", 20, 1, "Nearby Peer")
+assert(not lateMapReader:GetReading(worldMap).peerConfirmed, "a peer must still be visible when the result arrives")
+visibleUnit = "nameplate1"
+whisperConfirmation("SHARD_CHECK_RESULT", 20, 1, "Nearby Peer")
+assert(lateMapReader:GetReading(worldMap).peerConfirmed, "a completed exchange marks the layer number as matched")
+
+advance(30)
+guids = {}
+fire("SHARD_TRANSFER")
+advance(3.2)
+assert(not lateMapReader:Observe(worldMap, "afterMove1", 1, now))
+assert(lateMapReader:Observe(worldMap, "afterMove2", 2, now))
+visibleUnit = "target"
+fire("PLAYER_TARGET_CHANGED")
+checkID = tonumber(mapPackets[#mapPackets]:match("^SHARD_CHECK_REQUEST\t%d+\t(%d+)"))
+whisperConfirmation("SHARD_CHECK_REPLY", checkID, 1, "Nearby Peer", own)
+advance(1.1)
+assert(panel.value.text == "Layer changed" and lateMapReader:GetReading(worldMap).entry.number == 1
+    and sentTo == "Nearby-Peer"
+    and mapPackets[#mapPackets]:match("^SHARD_CHECK_RESULT"),
+    "targeting a visible player matches the lower layer number and sends the agreement back")
+visibleUnit = nil
+
+addon.GameBuild = "70959"
+assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+local reader = addon.LocalLayerReader
+reader:Reset(1415, 0, "world")
+assert(not reader:Observe(1415, "a", 9, 1, "9-1-1415", "9-8002"))
+assert(not reader:Observe(1415, "a", 9, 2))
+assert(reader:Observe(1415, "b", 9, 2, "9-1-1415", "9-8001"))
+local status, number = reader:GetStatus(1415, 2)
+assert(status == "current" and number == 1, "older readable builds assign a local number once two NPCs agree")
+local pairedReferences = reader:GetLayerReferenceRows(1415, 2)[1].references
+assert(#pairedReferences == 1 and pairedReferences[1].world == "9-1-1415"
+    and table.concat(pairedReferences[1].layerSwapIds, ", ") == "9-8001, 9-8002",
+    "multiple LayerSwap IDs are grouped under their shared world reference")
+reader:Reset(1415, 3, "transfer")
+assert(not reader:Observe(1415, "b", 9, 6), "old NPC evidence is ignored during a move")
+assert(not reader:Observe(1415, "c", 20, 6))
+assert(reader:Observe(1415, "d", 20, 6))
+assert(select(2, reader:GetStatus(1415, 6)) == 2, "a different readable reference receives the next local number")
+assert(reader:GetStatus(1415, 11) == "current", "the changed status expires five seconds after the fresh reading")
+reader:Reset(1416, 8, "zone")
+assert(not reader:Observe(1416, "e", 20, 9))
+assert(reader:Observe(1416, "f", 20, 9))
+assert(select(2, reader:GetStatus(1416, 9)) == 1, "local numbers are scoped to the zone")
+print("PASS: Forever reads layer changes, delegates swaps, and matches layer numbers with visible iRC peers")
+
+local grouped, hosting, hostOptionClicks = false, true, 0
+function IsInGroup() return grouped end
+LayerSwapOptionHost = {
+    get = function() return hosting end,
+    SetChecked = function(self, checked) self.checked = checked end,
+    GetScript = function(_, event)
+        assert(event == "OnClick")
+        return function(self)
+            hostOptionClicks = hostOptionClicks + 1
+            hosting = self.checked
+        end
+    end,
+}
+fire("PLAYER_ENTERING_WORLD", true, false)
+advance(0)
+assert(hostOptionClicks == 0, "hosting is opted in per account")
+settings.disableLayerSwapHostOnLogin = true
+fire("PLAYER_ENTERING_WORLD", false, true)
+advance(0)
+assert(hostOptionClicks == 0, "a reload does not change hosting")
+fire("PLAYER_ENTERING_WORLD", true, false)
+assert(hostOptionClicks == 0, "wait until login handlers finish")
+advance(0)
+assert(hostOptionClicks == 1 and not hosting and #swapActions == 1,
+    "an opted-in solo login uses the Host checkbox without the slash command's status report")
+fire("PLAYER_ENTERING_WORLD", true, false)
+advance(0)
+assert(hostOptionClicks == 1, "hosting is changed only once per login")
+
+grouped, hosting = true, true
+fire("SHARD_TRANSFER")
+advance(0)
+assert(hostOptionClicks == 1 and hosting, "a shard jump cannot change hosting while in the swap group")
+grouped, combat = false, true
+fire("GROUP_LEFT")
+advance(0)
+assert(hostOptionClicks == 1 and hosting, "leaving the group in combat defers the shard check")
+combat = false
+fire("PLAYER_REGEN_ENABLED")
+advance(0)
+assert(hostOptionClicks == 2 and not hosting, "a pending shard check runs once when solo and out of combat")
+fire("GROUP_LEFT")
+advance(0)
+assert(hostOptionClicks == 2, "an unrelated group exit does not repeat the command")
+fire("SHARD_TRANSFER")
+advance(0)
+assert(hostOptionClicks == 2, "a solo shard jump skips the Host checkbox while hosting is already off")
+hosting = true
+fire("SHARD_TRANSFER")
+advance(0)
+assert(hostOptionClicks == 3 and not hosting, "a solo shard jump turns hosting off after the event")
+
+grouped, hosting = true, true
+fire("SHARD_TRANSFER")
+advance(0)
+settings.disableLayerSwapHostOnLogin = false
+grouped = false
+fire("GROUP_LEFT")
+advance(0)
+assert(hostOptionClicks == 3 and hosting, "disabling the setting clears a pending shard check")
+
+assert(loadfile(root .. "iRC_LayerPanel.lua"))("iRC", private)
+settings.disableLayerSwapHostOnLogin = true
+grouped = true
+addon.LayerPanelActions:ScheduleHostOffAtLogin(true)
+advance(0)
+assert(hostOptionClicks == 3 and hosting, "a grouped login does not remove any LayerSwap guests")
+assert(#swapActions == 1, "only requesting the swap calls a LayerSwap slash command")
+print("PASS: LayerSwap hosting switches off quietly after opted-in solo logins and shard jumps")
+
+local popup, groupedGUID, accepts, leaves = false, nil, 0, 0
+local swapMessages = {}
+function addon:Print(message) swapMessages[#swapMessages + 1] = message end
+local chatColor, resetColor = addon.Colors.iRC, addon.Colors.Reset
+local requestMessage = chatColor .. "Requesting a new layer through |cff7fd4ffLayerSwap"
+    .. resetColor .. chatColor .. "." .. resetColor
+local swapCommand = SlashCmdList.LAYERSWAP
+local messageAtSearch
+SlashCmdList.LAYERSWAP = function(action)
+    messageAtSearch = swapMessages[#swapMessages]
+    swapCommand(action)
+end
+local inviterGUID = "Player-1-0000ABCD"
+local otherGUID = "Player-1-0000EF01"
+function StaticPopup_Visible(which)
+    if which == "PARTY_INVITE" and popup then return 1 end
+end
+function StaticPopup_Hide(which)
+    assert(which == "PARTY_INVITE")
+    popup = false
+end
+function AcceptGroup() accepts = accepts + 1 end
+C_PartyInfo = {
+    IsGUIDInGroup = function(guid, category)
+        assert(category == 1)
+        return guid == groupedGUID
+    end,
+    LeaveParty = function(category)
+        assert(category == 1 and grouped)
+        leaves = leaves + 1
+        grouped, groupedGUID = false, nil
+        fire("GROUP_LEFT", 1)
+    end,
+}
+local function invite(guid)
+    popup = true
+    fire("PARTY_INVITE_REQUEST", "Nearby Peer", false, false, false, true, true, false, guid, false)
+end
+local function join(guid, category)
+    grouped, groupedGUID = true, guid
+    fire("GROUP_JOINED", category or 1)
+end
+local function resetParty()
+    popup, grouped, groupedGUID = false, false, nil
+    fire("GROUP_LEFT", 1)
+    advance(0)
+end
+
+resetParty()
+invite(inviterGUID)
+advance(0)
+join(inviterGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(accepts == 0 and leaves == 0, "ordinary invites and shard changes do not automate grouping")
+assert(#swapMessages == 0, "ordinary grouping does not print swap messages")
+
+resetParty()
+clickSwap()
+assert(#swapMessages == 1 and messageAtSearch == requestMessage,
+    "iRC announces the request in its own color, with LayerSwap in blue, before the search starts")
+advance(9.9)
+invite(inviterGUID)
+advance(0)
+assert(accepts == 1 and leaves == 0, "one invite is accepted inside the ten-second window")
+assert(#swapMessages == 2 and swapMessages[2] == chatColor .. addon.L.LAYER_SWAP_ACCEPTING .. resetColor)
+join(inviterGUID)
+advance(0)
+assert(not popup and leaves == 0, "joining clears the invite popup and waits for the transfer")
+fire("SHARD_TRANSFER")
+fire("SHARD_TRANSFER")
+advance(0)
+assert(leaves == 1 and not grouped, "the matching swap party is left once on the same tick as the confirmed transfer")
+assert(#swapMessages == 4 and swapMessages[3] == chatColor .. addon.L.LAYER_SWAP_CONFIRMED .. resetColor
+    and swapMessages[4] == chatColor .. addon.L.LAYER_SWAP_LEAVING .. resetColor,
+    "the confirmed swap prints each stage in order, once, in iRC's chat color")
+
+clickSwap()
+advance(10.1)
+invite(inviterGUID)
+advance(0)
+join(inviterGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(accepts == 1 and leaves == 1, "late invites and their manually joined groups stay manual")
+assert(#swapMessages == 5 and swapMessages[5] == requestMessage,
+    "a late invite does not add messages after the request")
+
+resetParty()
+clickSwap()
+invite(inviterGUID)
+popup = false
+fire("PARTY_INVITE_CANCEL")
+advance(0)
+assert(accepts == 1, "a withdrawn or declined invite cannot be accepted")
+invite(inviterGUID)
+advance(0)
+join(otherGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(accepts == 2 and leaves == 1 and grouped, "a different party is never left")
+
+resetParty()
+clickSwap()
+invite(inviterGUID)
+advance(0)
+join(inviterGUID)
+resetParty()
+join(inviterGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(accepts == 3 and leaves == 1 and grouped, "rejoining the same player later does not reuse an old swap")
+
+resetParty()
+invite(inviterGUID)
+clickSwap()
+advance(0)
+assert(accepts == 3, "a swap click does not accept an invite that was already open")
+
+print("PASS: only a recent Layer Panel request accepts an invite and leaves its swap party on transfer")

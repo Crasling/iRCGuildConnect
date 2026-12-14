@@ -53,6 +53,7 @@ function methods:GetVerticalScroll() return self.scroll or 0 end
 function methods:SetVerticalScroll(value) self.scroll = value end
 function methods:CreateFontString() return make("FontString", nil, self) end
 function methods:CreateTexture() return make("Texture", nil, self) end
+function methods:CreateLine() return make("Line", nil, self) end
 make = function(kind, name, parent, template)
     local item = { kind = kind, name = name, parent = parent, shown = true, enabled = true }
     setmetatable(item, { __index = function(_, key)
@@ -69,6 +70,10 @@ env.ChatFontNormal, env.unpack, env.date = "font", table.unpack, os.date
 function a:StyleScrollFrame() end
 local coreFile = assert(io.open("iRC_Core.lua"))
 local coreSource = coreFile:read("*a"); coreFile:close()
+local paletteStart = assert(coreSource:find("local PANEL_BACKDROP", 1, true))
+local paletteEnd = assert(coreSource:find("function iRC:StyleScrollFrame", paletteStart, true))
+a.ColorValues = { Orange = { 1, 0.59, 0.09, 1 } }
+assert(load("local iRC = ...\n" .. coreSource:sub(paletteStart, paletteEnd - 1), "shared panel style", "t", env))(a)
 local searchStyle = assert(coreSource:match("(function iRC:StyleSearchBox%b().-\nend)"))
 assert(load("local iRC = ...\n" .. searchStyle, "shared search style", "t", env))(a)
 local nameStyle = assert(coreSource:match("(function iRC:FormatInviteContactName%b().-\nend)"))

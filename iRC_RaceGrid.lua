@@ -61,7 +61,7 @@ local REPORT_SCHEMA = 6
 local REPORT_INTERVAL = 120
 local REFRESH_COOLDOWN = 300
 local STALE_AFTER = 900
-local REPORT_MAX_AGE = 5 * 86400
+local REPORT_MAX_AGE = 15 * 86400
 -- Ignore repeat public broadcasts briefly after refreshing the same guild.
 -- Cache selection no longer uses this window, but the live channel receiver does.
 local RECENT_REPORT_WINDOW = 60
@@ -1802,6 +1802,10 @@ local function storeIncomingReport(report)
     local lowCpu = iRC:IsPerformanceMode() and C_Timer and C_Timer.After
     local stored = RaceGrid:StoreGuildReport(report, lowCpu, true)
     if stored then
+        if iRC.RecordRelayReceipt then
+            iRC:RecordRelayReceipt(report.relayedBy and "directoryCache" or "directory", report.relayedBy or report.name,
+                report.name, report.timestamp, true)
+        end
         local key = tostring(report.serverRuleset) .. ":" .. fullNameKey(report.name)
         local pending = pendingPublicDetails[key]
         pendingPublicDetails[key] = nil

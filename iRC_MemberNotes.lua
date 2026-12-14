@@ -538,6 +538,7 @@ end
 local function receivePermissions(parts, sender)
     if not iRC:IsGuildMemberName(sender) or not iRC:IsGuildMasterName(sender) then return end
     local connection = iRC:GetConnection()
+    local receivedVersion
     if parts[1] == "NOTES_PERMS" then
         local timestamp, values = tonumber(parts[4]), split(parts[5] or "", ",")
         if not integer(timestamp, 1, time() + 300) or timestamp < (connection.notePermissionsTimestamp or 0)
@@ -551,6 +552,7 @@ local function receivePermissions(parts, sender)
         connection.rankPermissions = connection.rankPermissions or {}
         for index, permission in ipairs(Notes.Permissions) do connection.rankPermissions[permission] = tonumber(values[index]) end
         connection.notePermissionsTimestamp = timestamp
+        receivedVersion = timestamp
     else
         local name, timestamp, mask = unhex(parts[4] or ""), tonumber(parts[5]), tonumber(parts[6])
         if not name or not iRC:IsGuildMemberName(name) or not integer(timestamp, 1, time() + 300)
@@ -567,7 +569,9 @@ local function receivePermissions(parts, sender)
         for index, permission in ipairs(Notes.Permissions) do entry.permissions[permission] = math.floor(mask / 2 ^ (index - 1)) % 2 == 1 or nil end
         entry.notePermissionsTimestamp = timestamp
         connection.memberPermissions[key] = entry
+        receivedVersion = timestamp
     end
+    if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("notesPermissions", sender, sender, receivedVersion) end
     if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
     if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
     Notes:Changed()
@@ -671,6 +675,7 @@ function Notes:OnMessage(prefix, message, distribution, sender)
             and not operation.strike and iRC:GuildMemberHasPermission(sender, "notesAdd")
         if directAuthor and operation.id == id and (manager or ownOrdinary) and self:Store(operation) then
             requests[key][id] = nil
+            if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("memberNotes", sender, operation.author, operation.at) end
             iRC:DebugMsg("Member notes: received a private history update from " .. iRC:FormatPlayerName(sender) .. ".", 3)
             self:RequestMissing(sender)
         elseif operation and not directAuthor then

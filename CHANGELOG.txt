@@ -2,6 +2,20 @@
 iRC - Changelog
 ================================================================================
 
+v0.8.1 - Guild Tools, Progress & Layers
+--------------------------------------------------------------------------------
+[ADDED] Guild Members shows online members' zones. Zones that match yours appear green.
+[ADDED] Connection & Relays shows who shared guild data and when. Manage rules in the iRC panel.
+[ADDED] With LayerSwap 1.14.83 or later, click the Layer Panel to request a swap. iRC can accept the invite and leave once the layer changes.
+[IMPROVED] The member right-click menu is more compact, with character actions that expand in place.
+[IMPROVED] Guild panels share a cleaner layout, and the Guild Log fits more entries at once.
+[IMPROVED] The Guild List keeps reports for 15 days and color-codes their update dates.
+[IMPROVED] The Guild Verification tab pulses when members need attention.
+[IMPROVED] Guild Found mail explains when verification is pending or attachments are blocked. Eligible mail sent before a member left can still be collected.
+[CHANGED] Playtime-only gaps go to officer review. Reports compare expected and actual playtime and show Auction House activity when available.
+[FIXED] Guild Progress shows PvE and PvP results again, with podium portraits when available.
+[RESTORED] The Layer Panel is back on by default on Forever. Compare layers nearby or use /irc layers for recent observations.
+
 v0.7.14 - Battlegrounds & Layer Tracking
 --------------------------------------------------------------------------------
 [ADDED] Open the in-game guide from the iRC panel or with /irc guide to learn about guild pages, officer tools, and Guild Found mail restrictions.

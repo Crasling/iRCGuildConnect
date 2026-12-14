@@ -550,6 +550,7 @@ function Professions:Receive(message, sender)
         member.linkSources = nil
         member.fishingRodID = skills[356] and rodID > 0 and rodID or nil
         connection.professionMembers[key] = member
+        if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("professions", sender, sender, stamp) end
         if iRC.InvalidateGuildMemberRow then iRC:InvalidateGuildMemberRow(sender) end
         if iRC.MainUI and iRC.MainUI.frame and iRC.MainUI.frame.category == "Guild Members" then iRC.MainUI:RefreshIfShown() end
     elseif kind == "PROF_REC" then
@@ -590,6 +591,7 @@ function Professions:Receive(message, sender)
         member.recipeUpdatedAt[id] = stamp
         if member.linkSources then member.linkSources[id] = nil end
         connection.professionMembers[key] = member
+        if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("recipes", sender, sender, stamp) end
         if iRC.InvalidateGuildMemberRow then iRC:InvalidateGuildMemberRow(sender) end
         if iRC.MainUI and iRC.MainUI.frame and iRC.MainUI.frame.category == "Guild Members" then iRC.MainUI:RefreshIfShown() end
     end

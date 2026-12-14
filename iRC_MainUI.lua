@@ -91,8 +91,9 @@ local COLORS = {
     red = { 1, 0.32, 0.28 },
     gray = iRC.ColorValues.Gray,
     muted = iRC.ColorValues.Gray,
-    parchment = iRC.ColorValues.Orange,
+    parchment = iRC.PanelColors.text,
 }
+local PALETTE = iRC.PanelColors
 
 local function clearOwnedKeyboardFocus(root, hiddenOnly)
     if not root or type(GetCurrentKeyBoardFocus) ~= "function" then return false end
@@ -247,16 +248,7 @@ local function rosterProfessionHints(member, skills)
 end
 
 local function createBackdrop(frame, color, border)
-    frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true,
-        tileSize = 16,
-        edgeSize = 12,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    frame:SetBackdropColor(unpack(color))
-    frame:SetBackdropBorderColor(unpack(border))
+    iRC:StylePanelSurface(frame, color, border)
 end
 
 -- Reusable controls and row templates --------------------------------------
@@ -264,20 +256,24 @@ end
 local function makeIRCActionButton(parent, width, height, text, destructive)
     local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
     button:SetSize(width, height)
-    createBackdrop(button, destructive and { 0.16, 0.035, 0.025, 0.98 } or { 0.08, 0.06, 0.035, 0.98 },
-        destructive and { 0.72, 0.20, 0.12, 1 } or { 0.52, 0.38, 0.17, 1 })
+    createBackdrop(button, destructive and { 0.16, 0.035, 0.025, 0.98 } or PALETTE.control,
+        destructive and { 0.72, 0.20, 0.12, 1 } or PALETTE.controlBorder)
     button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     button.text:SetPoint("CENTER", 0, 0)
     button.text:SetText(text)
-    button.text:SetTextColor(destructive and 1 or COLORS.gold[1],
-        destructive and 0.55 or COLORS.gold[2], destructive and 0.40 or COLORS.gold[3])
+    button.text:SetTextColor(unpack(destructive and { 1, 0.55, 0.40 } or PALETTE.text))
     button:SetFontString(button.text)
     button.highlight = button:CreateTexture(nil, "HIGHLIGHT")
-    button.highlight:SetPoint("TOPLEFT", 3, -3)
-    button.highlight:SetPoint("BOTTOMRIGHT", -3, 3)
+    button.highlight:SetAllPoints(button)
     button.highlight:SetColorTexture(destructive and 1 or COLORS.gold[1],
         destructive and 0.24 or COLORS.gold[2], destructive and 0.16 or COLORS.gold[3], 0.15)
     return button
+end
+
+local function setActionSelection(button, selected)
+    button:SetBackdropColor(unpack(selected and PALETTE.selected or PALETTE.control))
+    button:SetBackdropBorderColor(unpack(selected and PALETTE.edge or PALETTE.controlBorder))
+    button.text:SetTextColor(unpack(selected and PALETTE.text or PALETTE.muted))
 end
 
 local function makeMemberRow(parent, index)
@@ -312,7 +308,7 @@ local function makeMemberRow(parent, index)
     return row
 end
 
-local function setMemberRowDensity(row, compact)
+local function setMemberRowDensity(row, height)
     row:EnableMouse(true)
     if row.logTagButton then row.logTagButton:Hide() end
     if row.logNameButton then row.logNameButton:Hide() end
@@ -322,13 +318,14 @@ local function setMemberRowDensity(row, compact)
     if row.rankActions then row.rankActions:Hide() end
     if row.identityDetail then row.identityDetail:Hide() end
     if row.memberDivider then row.memberDivider:Hide() end
+    if row.memberTagBackground then row.memberTagBackground:Hide() end
     row.onlineTag:ClearAllPoints()
     row.onlineTag:SetPoint("TOPRIGHT", row, "TOPRIGHT", -14, -7)
     row.onlineTag:SetWidth(150)
     row.identityDetail:SetWidth(250)
     row:SetBackdropColor(0.10, 0.085, 0.07, 0.96)
     row:SetBackdropBorderColor(0.28, 0.25, 0.20, 1)
-    row:SetHeight(compact and 40 or 44)
+    row:SetHeight(height)
     row.name:ClearAllPoints()
     row.name:SetPoint("TOPLEFT", 14, -6)
     row.name:SetJustifyH("LEFT")
@@ -465,14 +462,14 @@ local function makeRaceCard(parent)
     card:SetHeight(GUILD_DIRECTORY_ROW_HEIGHT)
     card.groupBackground = card:CreateTexture(nil, "BACKGROUND")
     card.groupBackground:SetAllPoints()
-    card.groupBackground:SetColorTexture(0.065, 0.047, 0.018, 0.98)
+    card.groupBackground:SetColorTexture(unpack(PALETTE.raised))
     card.groupBackground:Hide()
     -- Keep one outline above the row and its details without blocking clicks.
     card.groupOutline = CreateFrame("Frame", nil, card, "BackdropTemplate")
     card.groupOutline:SetAllPoints()
     card.groupOutline:SetFrameLevel(card:GetFrameLevel() + 5)
     card.groupOutline:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    card.groupOutline:SetBackdropBorderColor(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.8)
+    card.groupOutline:SetBackdropBorderColor(unpack(PALETTE.edge))
     card.groupOutline:EnableMouse(false)
     card.groupOutline:Hide()
     card.header = CreateFrame("Button", nil, card)
@@ -513,7 +510,7 @@ local function makeRaceCard(parent)
     card.race = card.header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     card.race:SetJustifyH("LEFT")
     card.race:SetWordWrap(false)
-    card.race:SetTextColor(unpack(COLORS.gold))
+    card.race:SetTextColor(unpack(PALETTE.text))
     card.origin = card.header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     card.origin:SetJustifyH("LEFT")
     card.origin:SetWordWrap(false)
@@ -597,7 +594,8 @@ local function makeRaceCard(parent)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(card.report.guildName or "")
         GameTooltip:AddLine(card.tag:GetText(), 1, 1, 1)
-        GameTooltip:AddLine(card.freshness:GetText(), 0.7, 0.7, 0.7)
+        local red, green, blue = card.freshness:GetTextColor()
+        GameTooltip:AddLine(card.freshness:GetText(), red, green, blue)
         GameTooltip:Show()
     end)
     card.header:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -940,15 +938,40 @@ local function getEligibleInactiveMembers(threshold, testAdminPreview, excludedR
 end
 
 local function setTabAppearance(button, active)
-    if button.unavailable then
-        button:SetBackdropColor(0.045, 0.045, 0.045, 0.78)
-        button:SetBackdropBorderColor(0.18, 0.18, 0.18, 0.72)
-        button.label:SetTextColor(0.42, 0.42, 0.42)
-        return
+    iRC:UpdatePanelNavigation(button, button.label, active, button.unavailable)
+end
+
+local function createVerificationAttentionPulse(tab)
+    local tint = tab:CreateTexture(nil, "BACKGROUND", nil, 2)
+    tint:SetAllPoints(tab)
+    tint:SetColorTexture(1, 0.42, 0.42)
+    tint:Hide()
+    local pulse = tint:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local fade = pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(0.10)
+    fade:SetToAlpha(0.34)
+    fade:SetDuration(0.85)
+    fade:SetSmoothing("IN_OUT")
+    tab.attentionTint, tab.attentionPulse = tint, pulse
+    tab:HookScript("OnHide", function()
+        pulse:Stop()
+        tint:Hide()
+    end)
+end
+
+function UI:UpdateVerificationAttention()
+    local tab = self.frame and self.frame.tabs and self.frame.tabs["Verification Management"]
+    if not tab or not tab.attentionPulse then return end
+    local needsAttention = false
+    local dashboard = iRC.ConnectionDashboard
+    if dashboard and tab:IsVisible() and not tab.unavailable and iRC:HasGuildPermission("verification") then
+        local count, relevant = dashboard:GetNeedsAttentionCount()
+        needsAttention = relevant and count > 0
     end
-    button:SetBackdropColor(active and 0.24 or 0.08, active and 0.16 or 0.065, active and 0.04 or 0.05, 0.96)
-    button:SetBackdropBorderColor(active and 1 or 0.34, active and 0.72 or 0.28, active and 0.18 or 0.20, 1)
-    button.label:SetTextColor(unpack(active and COLORS.gold or COLORS.parchment))
+    if tab.attentionTint:IsShown() == needsAttention then return end
+    tab.attentionTint:SetShown(needsAttention)
+    if needsAttention then tab.attentionPulse:Play() else tab.attentionPulse:Stop() end
 end
 
 local function getNavigationUnavailableReason(item)
@@ -1121,10 +1144,7 @@ local function createMemberProfessionSearch(main, frame)
     search.suggestions:SetPoint("TOPLEFT", search.edit, "BOTTOMLEFT", 0, -2)
     search.suggestions:SetFrameStrata("DIALOG")
     search.suggestions:SetFrameLevel(main:GetFrameLevel() + 20)
-    search.suggestions:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    search.suggestions:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
-    search.suggestions:SetBackdropBorderColor(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.85)
+    iRC:StylePanelSurface(search.suggestions, PALETTE.raised, PALETTE.edge)
     search.buttons = {}
     for index = 1, 5 do
         local button = CreateFrame("Button", nil, search.suggestions)
@@ -1177,6 +1197,159 @@ end
 
 -- Create builds every page once. The update functions below populate only the
 -- active page, while virtualized lists render just the rows inside the viewport.
+local function createGuildMemberMenu(parent, showProfile, assignAltPopup)
+    local menu = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    menu:SetWidth(226)
+    menu:SetFrameStrata("DIALOG")
+    menu:SetFrameLevel(parent:GetFrameLevel() + 30)
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    iRC:StylePanelSurface(menu, PALETTE.raised, PALETTE.edge)
+
+    local title = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    title:SetPoint("TOPLEFT", 12, -9)
+    title:SetPoint("TOPRIGHT", -32, -9)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    local close = iRC:CreatePanelCloseButton(menu, function() menu:Hide() end)
+    close:SetPoint("TOPRIGHT", -3, -3)
+
+    local rule = menu:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("TOPLEFT", 6, -29)
+    rule:SetPoint("TOPRIGHT", -6, -29)
+    rule:SetHeight(1)
+    rule:SetColorTexture(unpack(PALETTE.rule))
+
+    local actions = {}
+    local function addAction(label, onSelect, nested, destructive)
+        local button = CreateFrame("Button", nil, menu)
+        button:SetHeight(23)
+        button.available, button.nested = true, nested
+        local hover = button:CreateTexture(nil, "HIGHLIGHT")
+        hover:SetAllPoints(button)
+        hover:SetColorTexture(unpack(PALETTE.selected))
+        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        button.text:SetPoint("LEFT", nested and 15 or 8, 0)
+        button.text:SetPoint("RIGHT", -20, 0)
+        button.text:SetJustifyH("LEFT")
+        button.text:SetWordWrap(false)
+        button.text:SetText(label)
+        if destructive then
+            button.text:SetTextColor(1.00, 0.54, 0.50)
+        else
+            button.text:SetTextColor(unpack(PALETTE.text))
+        end
+        if onSelect then
+            button:SetScript("OnClick", function(self)
+                if not self.available or (self.nested and not menu.expanded) then return end
+                local profile = menu.profile
+                menu:Hide()
+                if profile then onSelect(profile) end
+            end)
+        end
+        actions[#actions + 1] = button
+        return button
+    end
+
+    addAction("View profile", showProfile)
+    addAction("Whisper", function(profile) iRC:OpenWhisper(profile.name) end)
+    local notes = addAction("Member Notes", function(profile)
+        if iRC.MemberNotes and iRC.MemberNotes.UI then iRC.MemberNotes.UI:Open(profile.name) end
+    end)
+
+    local characters = addAction("My characters")
+    local arrow = characters:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    arrow:SetPoint("RIGHT", -8, 0)
+    arrow:SetTextColor(unpack(PALETTE.muted))
+    local add = addAction("Add to my characters", function(profile)
+        iRC.Identity:RegisterCharacter(profile.name)
+        UI:RefreshIfShown()
+    end, true)
+    local main = addAction("Set as my Main", function(profile)
+        iRC.Identity:ConfirmCurrentCharacterForMain(profile.name)
+        UI:RefreshIfShown()
+    end, true)
+    local bank = addAction("Set as Personal Bank Alt", function(profile)
+        local enabled = not iRC.Identity:IsPersonalBank(profile.name)
+        iRC.Identity:RegisterCharacter(profile.name, enabled and "BANK" or "ALT")
+        iRC.Identity:SetPersonalBank(profile.name, enabled)
+        UI:RefreshIfShown()
+    end, true)
+    local remove = addAction("Remove Alt", function(profile)
+        iRC.Identity:RemoveCharacter(profile.name)
+        UI:RefreshIfShown()
+    end, true, true)
+
+    local assign = addAction("Assign Alt to Main...", function(profile)
+        assignAltPopup:Open(profile.name)
+    end)
+    local clear = addAction("Clear Link", function(profile)
+        StaticPopupDialogs.IRC_CLEAR_MEMBER_IDENTITY = StaticPopupDialogs.IRC_CLEAR_MEMBER_IDENTITY or {
+            text = "Clear the managed Main/Alt link for %s?",
+            button1 = YES or "Yes", button2 = NO or "No",
+            timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+            OnAccept = function(_, data)
+                if data and iRC.Identity:AssignGuildCharacter(data.target, nil, "REMOVE") then
+                    iRC:Print("Cleared the managed identity link for " .. iRC:FormatPlayerName(data.target) .. ".")
+                end
+            end,
+        }
+        StaticPopup_Show("IRC_CLEAR_MEMBER_IDENTITY", iRC:FormatPlayerName(profile.name), nil, { target = profile.name })
+    end, false, true)
+
+    local function layout()
+        local y = -33
+        arrow:SetText(menu.expanded and "v" or ">")
+        for _, button in ipairs(actions) do
+            local shown = button.available and (not button.nested or menu.expanded)
+            button:SetShown(shown == true)
+            if shown then
+                button:ClearAllPoints()
+                button:SetPoint("TOPLEFT", menu, "TOPLEFT", 5, y)
+                button:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -5, y)
+                y = y - button:GetHeight()
+            end
+        end
+        menu:SetHeight(-y + 5)
+    end
+    characters:SetScript("OnClick", function()
+        menu.expanded = not menu.expanded
+        layout()
+    end)
+
+    function menu:Open(profile)
+        if GameTooltip then GameTooltip:Hide() end
+        self.profile, self.expanded = profile, false
+        local name = iRC:FormatPlayerName(profile.name)
+        title:SetText(name)
+        notes.available = iRC.MemberNotes and iRC.MemberNotes:CanView()
+        local identity = iRC.Identity
+        local registered = identity and identity:IsPersonalCharacter(profile.name)
+        local isMain = registered and identity:GetMainName() == name
+        characters.available = identity ~= nil and not isMain
+        add.available = not registered
+        main.available, bank.available = not isMain, not isMain
+        bank.text:SetText(registered and identity:IsPersonalBank(profile.name)
+            and "Remove Personal Bank Alt" or "Set as Personal Bank Alt")
+        remove.available = registered and not isMain
+        assign.available = identity and (iRC:IsTestAdmin() == true or iRC:IsGuildMaster() == true
+            or (iRC:IsGuildConnectionActive() == true and iRC:HasGuildPermission("identity") == true))
+        clear.available = assign.available and identity:GetManagedAssignment(profile.name) ~= nil
+        layout()
+
+        local x, y = GetCursorPosition()
+        local scale = self:GetEffectiveScale()
+        if not scale or scale <= 0 then scale = UIParent:GetEffectiveScale() or 1 end
+        self:ClearAllPoints()
+        self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+        self:Show()
+        self:Raise()
+    end
+    menu:SetScript("OnHide", function(self) self.profile = nil end)
+    menu:Hide()
+    return menu
+end
+
 function UI:Create()
     if self.frame then return self.frame end
 
@@ -1194,9 +1367,12 @@ function UI:Create()
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-    createBackdrop(frame, { 0.025, 0.022, 0.018, 0.98 }, { 0.42, 0.35, 0.19, 1 })
+    createBackdrop(frame, PALETTE.window, PALETTE.edge)
     frame:Hide()
-    frame:HookScript("OnShow", function() iRC:CloseOtherAddonMenus() end)
+    frame:HookScript("OnShow", function()
+        iRC:CloseOtherAddonMenus()
+        UI:UpdateVerificationAttention()
+    end)
     tinsert(UISpecialFrames, frame:GetName())
     self.frame = frame
 
@@ -1224,13 +1400,6 @@ function UI:Create()
     end)
     frame.resizeHandle = resize
     iRC:EnableIdleWindowFade(frame)
-
-    frame.close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    frame.close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 4, 4)
-    -- UIPanelCloseButton's default handler routes through Blizzard's panel
-    -- manager, which can refuse a close while in combat. This is a normal
-    -- addon frame, so hiding it directly is safe in and out of combat.
-    frame.close:SetScript("OnClick", function() frame:Hide() end)
 
     local disableConfirm = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     disableConfirm:SetSize(510, 190)
@@ -2709,42 +2878,38 @@ function UI:Create()
         return true
     end
 
-    local header = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    header:SetPoint("TOPLEFT", 15, -10)
-    header:SetPoint("TOPRIGHT", -15, -10)
-    header:SetHeight(52)
-    createBackdrop(header, { 0.10, 0.07, 0.035, 0.98 }, { 0.55, 0.41, 0.17, 1 })
-
-    frame.title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.title:SetPoint("TOPLEFT", header, "TOPLEFT", 16, -7)
-    frame.title:SetText(iRC.Title or iRC.DisplayName)
-    frame.title:SetTextColor(unpack(COLORS.gold))
-    frame.player = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    frame.player:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 16, 8)
+    local header = iRC:CreateAppHeader(frame)
+    frame.title, frame.player, frame.close = header.title, header.subtitle, header.CloseButton
     frame.player:SetWidth(440)
-    frame.player:SetJustifyH("LEFT")
+    local version = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    version:SetPoint("LEFT", frame.title, "RIGHT", 9, 0)
+    version:SetText("v" .. iRC:GetDisplayVersion())
+    version:SetTextColor(unpack(PALETTE.muted))
+
     frame.guideButton = makeIRCActionButton(header, 74, 26, iRC:Text("GUIDE_BUTTON"))
-    frame.guideButton:SetPoint("RIGHT", header, "RIGHT", -19, 0)
+    frame.guideButton:SetPoint("RIGHT", frame.close, "LEFT", -8, 0)
     frame.guideButton:SetScript("OnClick", function() iRC.Guide:Open(frame.category) end)
-    frame.connectionStatus = header:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    frame.connectionStatus:SetPoint("TOPRIGHT", header, "TOPRIGHT", -105, -8)
+    frame.connectionStatus = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.connectionStatus:SetPoint("TOPRIGHT", header, "TOPRIGHT", -135, -12)
     frame.connectionStatus:SetJustifyH("RIGHT")
-    frame.connectionGuild = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    frame.connectionGuild:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -105, 8)
-    frame.connectionGuild:SetWidth(310)
+    frame.connectionGuild = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.connectionGuild:SetPoint("TOPRIGHT", frame.connectionStatus, "BOTTOMRIGHT", 0, -5)
+    frame.connectionGuild:SetWidth(320)
     frame.connectionGuild:SetJustifyH("RIGHT")
+    frame.connectionGuild:SetWordWrap(false)
+    frame.connectionGuild:SetTextColor(unpack(PALETTE.muted))
     local sidebar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -73)
-    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 16, 17)
-    sidebar:SetWidth(210)
-    createBackdrop(sidebar, { 0.18, 0.11, 0.045, 0.98 }, { 0.58, 0.43, 0.18, 1 })
+    sidebar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 9, -10)
+    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 24)
+    sidebar:SetWidth(216)
+    createBackdrop(sidebar, PALETTE.sidebar, PALETTE.clear)
     frame.sidebar = sidebar
     local sidebarScroll = CreateFrame("ScrollFrame", nil, sidebar, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(sidebarScroll)
-    sidebarScroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 3, -5)
-    sidebarScroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -23, 5)
+    sidebarScroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 7, -5)
+    sidebarScroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -17, 5)
     local navigationContent = CreateFrame("Frame", nil, sidebarScroll)
-    navigationContent:SetSize(178, 1)
+    navigationContent:SetSize(192, 1)
     sidebarScroll:SetScrollChild(navigationContent)
     sidebar:EnableMouseWheel(true)
     sidebar:SetScript("OnMouseWheel", function(_, delta)
@@ -2761,13 +2926,18 @@ function UI:Create()
             if item.header then
                 local heading = navigationContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
                 heading:SetPoint("TOPLEFT", navigationContent, "TOPLEFT", 12, y - 4)
-                heading:SetWidth(160)
+                heading:SetWidth(168)
                 heading:SetJustifyH("LEFT")
                 heading:SetWordWrap(false)
-                heading:SetTextColor(unpack(COLORS.gold))
+                heading:SetTextColor(unpack(PALETTE.category))
+                local rule = navigationContent:CreateTexture(nil, "ARTWORK")
+                rule:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -2)
+                rule:SetSize(168, 1)
+                rule:SetColorTexture(unpack(PALETTE.rule))
+                item.sectionRule = rule
                 if item.id == "Current Server" then
                     heading:SetText(currentServerNavigationName())
-                    heading:SetWidth(128)
+                    heading:SetWidth(138)
                     frame.serverNameHeader = heading
                     local navigationEdit = makeIRCActionButton(navigationContent, 24, 20, "...", false)
                     navigationEdit:SetPoint("LEFT", heading, "RIGHT", 5, 0)
@@ -2796,14 +2966,16 @@ function UI:Create()
                 end
                 item.widget = heading
             else
-                local tab = CreateFrame("Button", nil, navigationContent, "BackdropTemplate")
-                tab:SetSize(item.grandchild and 142 or (item.child and 152 or 166), 25)
-                tab:SetPoint("TOPLEFT", item.grandchild and 30 or (item.child and 20 or 10), y)
-                createBackdrop(tab, { 0.08, 0.065, 0.05, 0.96 }, { 0.34, 0.28, 0.20, 1 })
-                tab:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+                local tab = CreateFrame("Button", nil, navigationContent)
+                tab:SetSize(item.grandchild and 162 or 180, 26)
+                iRC:StylePanelNavigation(tab)
+                if item.verificationManagement then createVerificationAttentionPulse(tab) end
                 tab.label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                tab.label:SetPoint("LEFT", 10, 0)
-                tab.label:SetText((item.child or item.grandchild) and "- " .. item.label or item.label)
+                tab.label:SetPoint("LEFT", 11, 0)
+                tab.label:SetPoint("RIGHT", -8, 0)
+                tab.label:SetJustifyH("LEFT")
+                tab.label:SetWordWrap(false)
+                tab.label:SetText(item.label)
                 tab.category = item.id
                 tab:SetScript("OnClick", function(self)
                     if self.unavailable then return end
@@ -2864,7 +3036,7 @@ function UI:Create()
                 break
             end
         end
-        local visibleIndex = 0
+        local top = 8
         local orderedNavigation = getOrderedNavigationItems()
         local pageVisible, sectionVisible = {}, {}
         for _, item in ipairs(orderedNavigation) do
@@ -2882,22 +3054,29 @@ function UI:Create()
             local widget = item.widget
             if widget then
                 widget:SetShown(visible)
+                if item.sectionRule then item.sectionRule:SetShown(visible) end
                 if visible then
                     if not item.header then
                         widget.unavailableReason = getNavigationUnavailableReason(item)
                         widget.unavailable = widget.unavailableReason ~= nil
-                        local highlight = widget.GetHighlightTexture and widget:GetHighlightTexture()
-                        if highlight then highlight:SetAlpha(widget.unavailable and 0 or 1) end
+                        setTabAppearance(widget, item.id == frame.category)
                     end
-                    visibleIndex = visibleIndex + 1
-                    local y = -((visibleIndex - 1) * 28 + 10)
+                    if item.header and top > 8 then top = top + 8 end
                     widget:ClearAllPoints()
                     widget:SetPoint("TOPLEFT", navigationContent, "TOPLEFT",
-                        item.header and 12 or (item.grandchild and 30 or (item.child and 20 or 10)), item.header and y - 4 or y)
+                        item.header and 12 or (item.grandchild and 20 or 6), item.header and -top - 4 or -top)
+                    top = top + (item.header and 23 or 28)
                 end
             end
         end
-        navigationContent:SetHeight(math.max(sidebarScroll:GetHeight(), visibleIndex * 28 + 12))
+        local height = top + 4
+        if navigationContent:GetHeight() ~= height then
+            navigationContent:SetHeight(height)
+            sidebarScroll:UpdateScrollChildRect()
+        end
+        local maximum = math.max(0, height - sidebarScroll:GetHeight())
+        if sidebarScroll:GetVerticalScroll() > maximum then sidebarScroll:SetVerticalScroll(maximum) end
+        if sidebarScroll.ScrollBar then sidebarScroll.ScrollBar:SetShown(maximum > 0) end
         for _, item in ipairs(MAIN_NAVIGATION) do
             if item.id == frame.category and ((item.permission and not hasNavigationPermission(item))
                 or (item.memberManagement and not hasNavigationPermission(item))
@@ -2913,13 +3092,12 @@ function UI:Create()
 
     local main = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     main:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 13, 0)
-    main:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -16, 17)
-    createBackdrop(main, { 0.055, 0.047, 0.038, 0.98 }, { 0.46, 0.37, 0.21, 1 })
+    main:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -16, 24)
+    createBackdrop(main, PALETTE.content)
     frame.main = main
     main:EnableMouse(true)
     main:EnableMouseWheel(true)
     main:SetScript("OnMouseWheel", function() end)
-
     -- Only block the iRC window beneath a popup. A UIParent-sized shield can
     -- lock unrelated Blizzard UI and the game world if frame ordering changes.
     local modalShield = CreateFrame("Frame", nil, frame)
@@ -3140,9 +3318,8 @@ function UI:Create()
         UI:Refresh()
     end
 
-    local navigationEditorClose = CreateFrame("Button", nil, navigationEditor, "UIPanelCloseButton")
-    navigationEditorClose:SetPoint("TOPRIGHT", 3, 3)
-    navigationEditorClose:SetScript("OnClick", finishNavigationEditing)
+    local navigationEditorClose = iRC:CreatePanelCloseButton(navigationEditor, finishNavigationEditing)
+    navigationEditorClose:SetPoint("TOPRIGHT", -5, -5)
     local navigationEditorDone = makeIRCActionButton(navigationEditor, 105, 28, "Done", false)
     navigationEditorDone:SetPoint("BOTTOMRIGHT", navigationEditor, "BOTTOMRIGHT", -18, 17)
     navigationEditorDone:SetScript("OnClick", finishNavigationEditing)
@@ -3158,9 +3335,16 @@ function UI:Create()
     frame.navigationEditor = navigationEditor
     frame:RegisterModalPopup(navigationEditor)
 
+    frame.contentRule = main:CreateTexture(nil, "ARTWORK")
+    frame.contentRule:SetPoint("TOPLEFT", 15, -43)
+    frame.contentRule:SetPoint("TOPRIGHT", -15, -43)
+    frame.contentRule:SetHeight(1)
+    frame.contentRule:SetColorTexture(unpack(PALETTE.rule))
     frame.contentTitle = main:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.contentTitle:SetPoint("TOPLEFT", 15, -14)
-    frame.contentTitle:SetTextColor(unpack(COLORS.gold))
+    frame.contentTitle:SetPoint("TOPLEFT", 15, -8)
+    frame.contentTitle:SetTextColor(unpack(PALETTE.text))
+    frame.contentTitle:SetJustifyH("LEFT")
+    frame.contentTitle:SetWordWrap(false)
     frame.raceRefresh = makeIRCActionButton(main, 125, 25, iRC:Text("RL_GRID_REFRESH"), false)
     frame.raceRefresh:SetPoint("TOPRIGHT", -14, -9)
     frame.raceRefresh:SetScript("OnClick", function()
@@ -3229,10 +3413,6 @@ function UI:Create()
     frame.rulesViewToggle:SetSize(150, 27)
     frame.rulesViewToggle:SetPoint("TOPRIGHT", main, "TOPRIGHT", -14, -9)
     createBackdrop(frame.rulesViewToggle, { 0.055, 0.045, 0.035, 0.98 }, { 0.28, 0.23, 0.16, 0.9 })
-    frame.rulesViewToggle.activeGlow = frame.rulesViewToggle:CreateTexture(nil, "BACKGROUND")
-    frame.rulesViewToggle.activeGlow:SetPoint("TOPLEFT", 3, -3)
-    frame.rulesViewToggle.activeGlow:SetPoint("BOTTOMRIGHT", -3, 3)
-    frame.rulesViewToggle.activeGlow:SetColorTexture(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.18)
     frame.rulesViewToggle.text = frame.rulesViewToggle:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     frame.rulesViewToggle.text:SetPoint("CENTER")
     frame.rulesViewToggle.highlight = frame.rulesViewToggle:CreateTexture(nil, "HIGHLIGHT")
@@ -3257,11 +3437,12 @@ function UI:Create()
     frame.cacheUpdating.text:SetPoint("LEFT", frame.cacheUpdating.spinner, "RIGHT", 5, 0)
     frame.cacheUpdating.text:SetText(iRC:Text("RACEGRID_CACHE_UPDATING"))
     frame.cacheUpdating:Hide()
-    frame.contentSubtitle = main:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    frame.contentSubtitle:SetPoint("TOPLEFT", frame.contentTitle, "BOTTOMLEFT", 0, -5)
+    frame.contentSubtitle = main:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.contentSubtitle:SetPoint("TOPLEFT", frame.contentTitle, "BOTTOMLEFT", 0, -4)
     frame.contentSubtitle:SetPoint("RIGHT", main, "RIGHT", -22, 0)
     frame.contentSubtitle:SetJustifyH("LEFT")
     frame.contentSubtitle:SetWordWrap(true)
+    frame.contentSubtitle:SetTextColor(unpack(PALETTE.muted))
     frame.memberProfessionSearch = createMemberProfessionSearch(main, frame)
     frame.memberOnlineFilter = frame.memberOnlineFilter or "ALL"
     frame.memberOnlineFilters = {}
@@ -3270,14 +3451,8 @@ function UI:Create()
         { key = "ONLINE", label = "Online" },
         { key = "OFFLINE", label = "Offline" },
     }) do
-        local button = CreateFrame("Button", nil, main, "BackdropTemplate")
-        button:SetSize(92, 24)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 98, -48)
-        createBackdrop(button, { 0.055, 0.045, 0.035, 0.96 }, { 0.28, 0.23, 0.16, 0.9 })
-        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        button.text:SetPoint("CENTER")
-        button.text:SetText(option.label)
-        button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        local button = iRC:CreatePanelFilterButton(main, 76, 24, option.label)
+        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 80, -48)
         button.filterKey = option.key
         button:SetScript("OnClick", function(self)
             frame.memberOnlineFilter = self.filterKey
@@ -3287,7 +3462,7 @@ function UI:Create()
         frame.memberOnlineFilters[index] = button
     end
     frame.memberExport = makeIRCActionButton(main, 126, 25, "Export CSV", false)
-    frame.memberExport:SetPoint("TOPRIGHT", main, "TOPRIGHT", -18, -47)
+    frame.memberExport:SetPoint("TOPRIGHT", main, "TOPRIGHT", -18, -48)
     frame.memberExport:Hide()
     frame.memberSortKey = memberSortOption(settings.memberListSort).key
     frame.memberSort = createMemberSortDropdown(main, frame)
@@ -3296,8 +3471,8 @@ function UI:Create()
     frame.progressBucket = "PVE"
     frame.progressTabs = {}
     for index, bucket in ipairs({ "PVE", "PVP" }) do
-        local button = makeIRCActionButton(main, 112, 25, bucket == "PVE" and "PvE" or "PvP", false)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 120, -48)
+        local button = iRC:CreatePanelFilterButton(main, 76, 24, bucket == "PVE" and "PvE" or "PvP")
+        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 80, -48)
         button:SetScript("OnClick", function()
             frame.progressBucket = bucket
             frame.scroll:SetVerticalScroll(0)
@@ -3317,10 +3492,10 @@ function UI:Create()
     frame.progressRows = {}
 
     frame.guildStatsFilters = {}
-    for index, view in ipairs({ { "ALL", "All" }, { "CHALLENGES", "Challenges" } }) do
+    for index, view in ipairs({ { "ALL", "All guilds" }, { "CHALLENGES", "Challenges" } }) do
         local key = view[1]
-        local button = makeIRCActionButton(main, 128, 27, view[2], false)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 133, -50)
+        local button = iRC:CreatePanelFilterButton(main, 110, 24, view[2])
+        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 114, -48)
         button.viewKey = key
         button:SetScript("OnClick", function()
             guildStatsView, guildStatsFilter = key, "ALL"
@@ -3343,21 +3518,9 @@ function UI:Create()
         { key = "SELF_FOUND", label = "Self-Found", view = "CHALLENGES", slot = 5 },
     }) do
         local filterKey, filterLabel = filter.key, filter.label
-        local button = CreateFrame("Button", nil, main, "BackdropTemplate")
-        button:SetSize(106, 27)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (filter.slot - 1) * 111, -83)
+        local button = iRC:CreatePanelFilterButton(main, 106, 24, filterLabel)
+        button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (filter.slot - 1) * 110, -82)
         button.filterView = filter.view
-        createBackdrop(button, { 0.055, 0.045, 0.035, 0.96 }, { 0.28, 0.23, 0.16, 0.9 })
-        button.activeGlow = button:CreateTexture(nil, "BACKGROUND")
-        button.activeGlow:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
-        button.activeGlow:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
-        button.activeGlow:SetColorTexture(0, 0, 0, 0)
-        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        button.text:SetPoint("CENTER")
-        button.text:SetText(filterLabel)
-        button.highlight = button:CreateTexture(nil, "HIGHLIGHT")
-        button.highlight:SetAllPoints(button)
-        button.highlight:SetColorTexture(1, 0.72, 0.22, 0.10)
         button:SetScript("OnClick", function()
             guildStatsFilter = filterKey
             UI.preservedRaceScroll = 0
@@ -3369,7 +3532,7 @@ function UI:Create()
 
     frame.guildStatsSearch = CreateFrame("EditBox", nil, main, "InputBoxTemplate")
     frame.guildStatsSearch:SetSize(255, 22)
-    frame.guildStatsSearch:SetPoint("TOPLEFT", main, "TOPLEFT", 20, -118)
+    frame.guildStatsSearch:SetPoint("TOPLEFT", main, "TOPLEFT", 15, -116)
     frame.guildStatsSearch:SetAutoFocus(false)
     frame.guildStatsSearch:SetMaxLetters(80)
     frame.guildStatsSearch:SetTextInsets(5, 5, 0, 0)
@@ -3390,8 +3553,8 @@ function UI:Create()
         { "PVP", "GUILD_DIRECTORY_SORT_PVP" },
         { "MEMBERS", "GUILD_DIRECTORY_SORT_MEMBERS" }, { "NAME", "GUILD_DIRECTORY_SORT_NAME" } }) do
         local key, label = sort[1], iRC:Text(sort[2])
-        local button = makeIRCActionButton(main, 98, 24, label, false)
-        button:SetPoint("TOPLEFT", main, "TOPLEFT", 285 + (index - 1) * 103, -117)
+        local button = iRC:CreatePanelFilterButton(main, 98, 24, label)
+        button:SetPoint("TOPRIGHT", main, "TOPRIGHT", -18 - (4 - index) * 102, -116)
         button.sortKey = key
         button:SetScript("OnClick", function()
             frame.guildDirectorySort = key
@@ -3436,14 +3599,7 @@ function UI:Create()
     frame.guildLogSearch.suggestions:SetPoint("TOPLEFT", frame.guildLogSearch, "BOTTOMLEFT", 0, -2)
     frame.guildLogSearch.suggestions:SetFrameStrata("FULLSCREEN_DIALOG")
     frame.guildLogSearch.suggestions:SetFrameLevel(main:GetFrameLevel() + 50)
-    frame.guildLogSearch.suggestions:SetBackdrop({
-        bgFile = "Interface\\BUTTONS\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    frame.guildLogSearch.suggestions:SetBackdropColor(0.03, 0.03, 0.03, 0.98)
-    frame.guildLogSearch.suggestions:SetBackdropBorderColor(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.85)
+    iRC:StylePanelSurface(frame.guildLogSearch.suggestions, PALETTE.raised, PALETTE.edge)
     frame.guildLogSearch.buttons = {}
     local function updateGuildLogSuggestions()
         local search = frame.guildLogSearch
@@ -3526,15 +3682,10 @@ function UI:Create()
         { key = "KICK", label = "Kick Specific" },
         { key = "NOTES", label = "Member Notes" },
     }) do
-        local button = CreateFrame("Button", nil, main, "BackdropTemplate")
-        button:SetSize((option.key == "KICK" or option.key == "NOTES") and 132 or 110, 26)
+        local width = (option.key == "KICK" or option.key == "NOTES") and 132 or 110
+        local button = iRC:CreatePanelFilterButton(main, width, 26, option.label)
         button:SetPoint("TOPLEFT", main, "TOPLEFT", 18 + (index - 1) * 118, -47)
-        createBackdrop(button, { 0.055, 0.045, 0.035, 0.96 }, { 0.28, 0.23, 0.16, 0.9 })
-        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        button.text:SetPoint("CENTER")
-        button.text:SetText(option.label)
         button.viewKey = option.key
-        button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
         button:SetScript("OnClick", function(self)
             frame.memberManagementView = self.viewKey
             if frame.rankMemberMenu then frame.rankMemberMenu:Hide() end
@@ -3947,8 +4098,8 @@ function UI:Create()
     rankMemberMenu.detail:SetPoint("TOPRIGHT", rankMemberMenu, "TOPRIGHT", -16, -36)
     rankMemberMenu.detail:SetJustifyH("LEFT")
     rankMemberMenu.detail:SetTextColor(0.72, 0.72, 0.72)
-    local rankMenuClose = CreateFrame("Button", nil, rankMemberMenu, "UIPanelCloseButton")
-    rankMenuClose:SetPoint("TOPRIGHT", 4, 4)
+    local rankMenuClose = iRC:CreatePanelCloseButton(rankMemberMenu, function() rankMemberMenu:Hide() end)
+    rankMenuClose:SetPoint("TOPRIGHT", -4, -4)
     rankMemberMenu.promote = makeIRCActionButton(rankMemberMenu, 132, 29, "Promote", false)
     rankMemberMenu.promote:SetPoint("BOTTOMLEFT", rankMemberMenu, "BOTTOMLEFT", 14, 14)
     rankMemberMenu.demote = makeIRCActionButton(rankMemberMenu, 132, 29, "Demote", true)
@@ -4030,9 +4181,8 @@ function UI:Create()
     professionReport.divider:SetPoint("TOPRIGHT", professionReport, "TOPRIGHT", -16, -62)
     professionReport.divider:SetHeight(1)
     professionReport.divider:SetColorTexture(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.5)
-    local reportClose = CreateFrame("Button", nil, professionReport, "UIPanelCloseButton")
-    reportClose:SetPoint("TOPRIGHT", 2, 2)
-    reportClose:SetScript("OnClick", function() professionReport:Hide() end)
+    local reportClose = iRC:CreatePanelCloseButton(professionReport, function() professionReport:Hide() end)
+    reportClose:SetPoint("TOPRIGHT", -5, -5)
     local reportScroll = CreateFrame("ScrollFrame", nil, professionReport, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(reportScroll)
     reportScroll:SetPoint("TOPLEFT", 17, -76)
@@ -4074,9 +4224,8 @@ function UI:Create()
     exportReport.subtitle:SetPoint("TOPRIGHT", exportReport, "TOPRIGHT", -46, -39)
     exportReport.subtitle:SetJustifyH("LEFT")
     exportReport.subtitle:SetTextColor(0.72, 0.72, 0.72)
-    local exportClose = CreateFrame("Button", nil, exportReport, "UIPanelCloseButton")
-    exportClose:SetPoint("TOPRIGHT", 3, 3)
-    exportClose:SetScript("OnClick", function() exportReport:Hide() end)
+    local exportClose = iRC:CreatePanelCloseButton(exportReport, function() exportReport:Hide() end)
+    exportClose:SetPoint("TOPRIGHT", -5, -5)
     local exportDivider = exportReport:CreateTexture(nil, "ARTWORK")
     exportDivider:SetPoint("TOPLEFT", exportReport, "TOPLEFT", 18, -67)
     exportDivider:SetPoint("TOPRIGHT", exportReport, "TOPRIGHT", -18, -67)
@@ -4428,9 +4577,8 @@ function UI:Create()
     guildReport.divider:SetPoint("TOPRIGHT", guildReport, "TOPRIGHT", -16, -62)
     guildReport.divider:SetHeight(1)
     guildReport.divider:SetColorTexture(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 0.5)
-    local guildReportClose = CreateFrame("Button", nil, guildReport, "UIPanelCloseButton")
-    guildReportClose:SetPoint("TOPRIGHT", 2, 2)
-    guildReportClose:SetScript("OnClick", function() guildReport:Hide() end)
+    local guildReportClose = iRC:CreatePanelCloseButton(guildReport, function() guildReport:Hide() end)
+    guildReportClose:SetPoint("TOPRIGHT", -5, -5)
     local guildReportScroll = CreateFrame("ScrollFrame", nil, guildReport, "UIPanelScrollFrameTemplate")
     iRC:StyleScrollFrame(guildReportScroll)
     guildReportScroll:SetPoint("TOPLEFT", 17, -76)
@@ -4515,26 +4663,6 @@ function UI:Create()
         guildReport:Show()
         guildReport:Raise()
     end
-    local MEMBER_MENU_TONES = {
-        detail = COLORS.gold,
-        contact = { 0.35, 0.72, 1.00 },
-        character = COLORS.green,
-        bank = { 0.40, 0.80, 1.00 },
-        danger = { 1.00, 0.50, 0.50 },
-        disabled = { 0.45, 0.45, 0.45 },
-    }
-    local function styleMemberMenuButton(button, tone, enabled)
-        enabled = enabled ~= false
-        local color = enabled and (MEMBER_MENU_TONES[tone] or COLORS.gold) or MEMBER_MENU_TONES.disabled
-        button:SetEnabled(enabled)
-        button:SetAlpha(enabled and 1 or 0.48)
-        button:SetBackdropColor(enabled and 0.07 or 0.035, enabled and 0.055 or 0.035, enabled and 0.04 or 0.035, 0.98)
-        button:SetBackdropBorderColor(color[1], color[2], color[3], enabled and 0.90 or 0.55)
-        button.text:SetTextColor(color[1], color[2], color[3])
-        if button.arrow then button.arrow:SetTextColor(color[1], color[2], color[3]) end
-    end
-    frame.styleMemberMenuButton = styleMemberMenuButton
-
     local assignAltPopup = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     assignAltPopup:SetSize(440, 330)
     assignAltPopup:SetPoint("CENTER", frame, "CENTER", 0, 20)
@@ -4742,213 +4870,8 @@ function UI:Create()
     assignAltPopup:Hide()
     frame.assignAltPopup = assignAltPopup
     frame:RegisterModalPopup(assignAltPopup)
-    local memberMenu = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    memberMenu:SetSize(270, 214)
-    memberMenu:SetFrameStrata("DIALOG")
-    memberMenu:SetFrameLevel(frame:GetFrameLevel() + 30)
-    memberMenu:SetClampedToScreen(true)
-    createBackdrop(memberMenu, { 0.035, 0.028, 0.02, 0.99 }, { COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 1 })
-    memberMenu.title = memberMenu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.title:SetPoint("TOPLEFT", 14, -10)
-    memberMenu.title:SetPoint("TOPRIGHT", -34, -10)
-    memberMenu.title:SetJustifyH("LEFT")
-    local menuClose = CreateFrame("Button", nil, memberMenu, "UIPanelCloseButton")
-    menuClose:SetPoint("TOPRIGHT", 4, 4)
-    memberMenu.detailLabel = memberMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    memberMenu.detailLabel:SetPoint("TOPLEFT", 18, -43)
-    memberMenu.detailLabel:SetText("Details")
-    memberMenu.detailLabel:SetTextColor(unpack(COLORS.gold))
-    memberMenu.view = CreateFrame("Button", nil, memberMenu, "BackdropTemplate")
-    memberMenu.view:SetSize(238, 29)
-    memberMenu.view:SetPoint("TOPLEFT", 16, -59)
-    createBackdrop(memberMenu.view, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.view.text = memberMenu.view:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.view.text:SetPoint("LEFT", 12, 0)
-    memberMenu.view.text:SetText("View member profile")
-    memberMenu.view:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.view, "detail", true)
-    memberMenu.view:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if not profile then return end
-        showMemberProfile(profile)
-    end)
-    memberMenu.whisper = CreateFrame("Button", nil, memberMenu, "BackdropTemplate")
-    memberMenu.contactLabel = memberMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    memberMenu.contactLabel:SetPoint("TOPLEFT", 18, -96)
-    memberMenu.contactLabel:SetText("Contact")
-    memberMenu.contactLabel:SetTextColor(unpack(COLORS.gold))
-    memberMenu.whisper:SetSize(238, 29)
-    memberMenu.whisper:SetPoint("TOPLEFT", 16, -112)
-    createBackdrop(memberMenu.whisper, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.whisper.text = memberMenu.whisper:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.whisper.text:SetPoint("LEFT", 12, 0)
-    memberMenu.whisper.text:SetText("Whisper")
-    memberMenu.whisper:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.whisper, "contact", true)
-    memberMenu.whisper:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if profile then iRC:OpenWhisper(profile.name) end
-    end)
-    memberMenu.alts = CreateFrame("Button", nil, memberMenu, "BackdropTemplate")
-    memberMenu.characterLabel = memberMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    memberMenu.characterLabel:SetPoint("TOPLEFT", 18, -149)
-    memberMenu.characterLabel:SetText("My characters")
-    memberMenu.characterLabel:SetTextColor(unpack(COLORS.gold))
-    memberMenu.alts:SetSize(238, 29)
-    memberMenu.alts:SetPoint("TOPLEFT", 16, -165)
-    createBackdrop(memberMenu.alts, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.alts.text = memberMenu.alts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.alts.text:SetPoint("LEFT", 12, 0)
-    memberMenu.alts.text:SetText("Main, Alts & Personal Bank")
-    memberMenu.alts.arrow = memberMenu.alts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.alts.arrow:SetPoint("RIGHT", -12, 0)
-    memberMenu.alts.arrow:SetText(">")
-    memberMenu.alts:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.alts, "character", true)
-
-    memberMenu.altMenu = CreateFrame("Frame", nil, memberMenu, "BackdropTemplate")
-    memberMenu.altMenu:SetSize(220, 148)
-    memberMenu.altMenu:SetPoint("TOPLEFT", memberMenu, "TOPRIGHT", 3, -149)
-    memberMenu.altMenu:SetFrameLevel(memberMenu:GetFrameLevel() + 5)
-    memberMenu.altMenu:SetClampedToScreen(true)
-    createBackdrop(memberMenu.altMenu, { 0.035, 0.028, 0.02, 0.99 }, { COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], 1 })
-    memberMenu.altMenu.add = CreateFrame("Button", nil, memberMenu.altMenu, "BackdropTemplate")
-    memberMenu.altMenu.add:SetSize(194, 29)
-    memberMenu.altMenu.add:SetPoint("TOPLEFT", 13, -10)
-    createBackdrop(memberMenu.altMenu.add, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.altMenu.add.text = memberMenu.altMenu.add:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.altMenu.add.text:SetPoint("LEFT", 10, 0)
-    memberMenu.altMenu.add.text:SetText("Add to my characters")
-    memberMenu.altMenu.add:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.altMenu.add, "character", true)
-    memberMenu.altMenu.add:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if not profile or not iRC.Identity then return end
-        iRC.Identity:RegisterCharacter(profile.name)
-        UI:RefreshIfShown()
-    end)
-    memberMenu.altMenu.main = CreateFrame("Button", nil, memberMenu.altMenu, "BackdropTemplate")
-    memberMenu.altMenu.main:SetSize(194, 29)
-    memberMenu.altMenu.main:SetPoint("TOPLEFT", 13, -43)
-    createBackdrop(memberMenu.altMenu.main, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.altMenu.main.text = memberMenu.altMenu.main:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.altMenu.main.text:SetPoint("LEFT", 10, 0)
-    memberMenu.altMenu.main.text:SetText("Set as my Main")
-    memberMenu.altMenu.main:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.altMenu.main, "detail", true)
-    memberMenu.altMenu.main:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if profile and iRC.Identity then
-            iRC.Identity:ConfirmCurrentCharacterForMain(profile.name)
-            UI:RefreshIfShown()
-        end
-    end)
-    memberMenu.altMenu.bank = CreateFrame("Button", nil, memberMenu.altMenu, "BackdropTemplate")
-    memberMenu.altMenu.bank:SetSize(194, 29)
-    memberMenu.altMenu.bank:SetPoint("TOPLEFT", 13, -76)
-    createBackdrop(memberMenu.altMenu.bank, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.altMenu.bank.text = memberMenu.altMenu.bank:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.altMenu.bank.text:SetPoint("LEFT", 10, 0)
-    memberMenu.altMenu.bank:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.altMenu.bank, "bank", true)
-    memberMenu.altMenu.bank:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if profile and iRC.Identity then
-            local enabled = not iRC.Identity:IsPersonalBank(profile.name)
-            iRC.Identity:RegisterCharacter(profile.name, enabled and "BANK" or "ALT")
-            iRC.Identity:SetPersonalBank(profile.name, enabled)
-            UI:RefreshIfShown()
-        end
-    end)
-    memberMenu.altMenu.remove = CreateFrame("Button", nil, memberMenu.altMenu, "BackdropTemplate")
-    memberMenu.altMenu.remove:SetSize(194, 29)
-    memberMenu.altMenu.remove:SetPoint("TOPLEFT", 13, -109)
-    createBackdrop(memberMenu.altMenu.remove, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.altMenu.remove.text = memberMenu.altMenu.remove:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.altMenu.remove.text:SetPoint("LEFT", 10, 0)
-    memberMenu.altMenu.remove.text:SetText("Remove Alt")
-    memberMenu.altMenu.remove:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.altMenu.remove, "danger", true)
-    memberMenu.altMenu.remove:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if profile and iRC.Identity then
-            iRC.Identity:RemoveCharacter(profile.name)
-            UI:RefreshIfShown()
-        end
-    end)
-    memberMenu.altMenu:Hide()
-    memberMenu.alts:SetScript("OnClick", function()
-        memberMenu.altMenu:SetShown(not memberMenu.altMenu:IsShown())
-    end)
-
-    memberMenu.identityLabel = memberMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    memberMenu.identityLabel:SetPoint("TOPLEFT", 18, -202)
-    memberMenu.identityLabel:SetText("Guild identity management")
-    memberMenu.identityLabel:SetTextColor(unpack(COLORS.gold))
-
-    memberMenu.assignAlt = CreateFrame("Button", nil, memberMenu, "BackdropTemplate")
-    memberMenu.assignAlt:SetSize(154, 29)
-    memberMenu.assignAlt:SetPoint("TOPLEFT", 16, -218)
-    createBackdrop(memberMenu.assignAlt, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.assignAlt.text = memberMenu.assignAlt:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.assignAlt.text:SetPoint("CENTER")
-    memberMenu.assignAlt.text:SetText("Assign Alt to Main...")
-    memberMenu.assignAlt:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.assignAlt, "character", true)
-    memberMenu.assignAlt:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if not profile or not iRC.Identity then return end
-        assignAltPopup:Open(profile.name)
-    end)
-
-    memberMenu.clearIdentity = CreateFrame("Button", nil, memberMenu, "BackdropTemplate")
-    memberMenu.clearIdentity:SetSize(80, 29)
-    memberMenu.clearIdentity:SetPoint("LEFT", memberMenu.assignAlt, "RIGHT", 4, 0)
-    createBackdrop(memberMenu.clearIdentity, { 0.07, 0.055, 0.04, 0.98 }, { 0.30, 0.24, 0.16, 1 })
-    memberMenu.clearIdentity.text = memberMenu.clearIdentity:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    memberMenu.clearIdentity.text:SetPoint("CENTER")
-    memberMenu.clearIdentity.text:SetText("Clear Link")
-    memberMenu.clearIdentity:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    styleMemberMenuButton(memberMenu.clearIdentity, "danger", false)
-    memberMenu.clearIdentity:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if not profile or not iRC.Identity then return end
-        StaticPopupDialogs.IRC_CLEAR_MEMBER_IDENTITY = StaticPopupDialogs.IRC_CLEAR_MEMBER_IDENTITY or {
-            text = "Clear the managed Main/Alt link for %s?",
-            button1 = YES or "Yes", button2 = NO or "No",
-            timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-            OnAccept = function(_, data)
-                if data and iRC.Identity:AssignGuildCharacter(data.target, nil, "REMOVE") then
-                    iRC:Print("Cleared the managed identity link for " .. iRC:FormatPlayerName(data.target) .. ".")
-                end
-            end,
-        }
-        StaticPopup_Show("IRC_CLEAR_MEMBER_IDENTITY", iRC:FormatPlayerName(profile.name), nil, { target = profile.name })
-    end)
-    memberMenu.identityLabel:Hide()
-    memberMenu.assignAlt:Hide()
-    memberMenu.clearIdentity:Hide()
-    memberMenu:Hide()
+    local memberMenu = createGuildMemberMenu(frame, showMemberProfile, assignAltPopup)
     frame.memberMenu = memberMenu
-    memberMenu.notes = makeIRCActionButton(memberMenu, 238, 29, "Member Notes")
-    memberMenu.notes:SetPoint("TOPLEFT", 16, -94)
-    memberMenu.notes.text:ClearAllPoints()
-    memberMenu.notes.text:SetPoint("LEFT", 12, 0)
-    memberMenu.notes.text:SetJustifyH("LEFT")
-    memberMenu.notes:SetScript("OnClick", function()
-        local profile = memberMenu.profile
-        memberMenu:Hide()
-        if profile and iRC.MemberNotes and iRC.MemberNotes.UI then iRC.MemberNotes.UI:Open(profile.name) end
-    end)
-    memberMenu.notes:Hide()
     frame.notesOpenButton = makeIRCActionButton(main, 148, 26, "Open Member Notes")
     frame.notesOpenButton:SetPoint("TOPRIGHT", main, "TOPRIGHT", -18, -84)
     frame.notesOpenButton:SetScript("OnClick", function() if iRC.MemberNotes and iRC.MemberNotes.UI then iRC.MemberNotes.UI:Open() end end)
@@ -4991,7 +4914,7 @@ function UI:Create()
             and not iRC:IsMouseOverFrame(frame.guildLogSearch.suggestions) then
             frame.guildLogSearch:ClearFocus()
         end
-        if memberMenu:IsShown() and not iRC:IsMouseOverFrame(memberMenu) and not iRC:IsMouseOverFrame(memberMenu.altMenu) then memberMenu:Hide() end
+        if memberMenu:IsShown() and not iRC:IsMouseOverFrame(memberMenu) then memberMenu:Hide() end
         if rankDropdown.menu:IsShown() and not iRC:IsMouseOverFrame(rankDropdown)
             and not iRC:IsMouseOverFrame(rankDropdown.menu) then rankDropdown.menu:Hide() end
         if excludeRankDropdown.menu:IsShown() and not iRC:IsMouseOverFrame(excludeRankDropdown)
@@ -5025,7 +4948,7 @@ local function ensurePersonalSettings(frame)
         section:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -62)
         section:SetHeight(1)
         section.cards, section.key, section.description = {}, key, description
-        section.tab = makeIRCActionButton(page, 160, 29, label, false)
+        section.tab = iRC:CreatePanelFilterButton(page, 160, 29, label)
         section.tab:SetScript("OnClick", function() page:ShowSection(key, true) end)
         section:Hide()
         page.sections[key] = section
@@ -5046,7 +4969,7 @@ local function ensurePersonalSettings(frame)
         local card = CreateFrame("Frame", nil, section, "BackdropTemplate")
         card:SetHeight(1)
         card.rows = {}
-        createBackdrop(card, { 0.035, 0.030, 0.023, 0.96 }, { 0.34, 0.27, 0.17, 1 })
+        createBackdrop(card, PALETTE.raised)
         card.title = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         card.title:SetPoint("TOPLEFT", 16, -12)
         card.title:SetText(title)
@@ -5068,7 +4991,8 @@ local function ensurePersonalSettings(frame)
         row.title:SetJustifyH("LEFT")
         row.title:SetWordWrap(true)
         row.title:SetText(label)
-        row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.detail:SetTextColor(unpack(PALETTE.muted))
         row.detail:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -4)
         row.detail:SetJustifyH("LEFT")
         row.detail:SetWordWrap(true)
@@ -5159,10 +5083,7 @@ local function ensurePersonalSettings(frame)
         for _, section in ipairs(self.sectionOrder) do
             local selected = section.key == key
             section:SetShown(selected)
-            section.tab:SetBackdropColor(selected and 0.16 or 0.055, selected and 0.09 or 0.045, 0.025, 0.98)
-            section.tab:SetBackdropBorderColor(selected and COLORS.gold[1] or 0.28,
-                selected and COLORS.gold[2] or 0.23, selected and COLORS.gold[3] or 0.16, 1)
-            section.tab.text:SetTextColor(unpack(selected and COLORS.gold or COLORS.muted))
+            iRC:UpdatePanelNavigation(section.tab, section.tab.text, selected)
         end
         self.sectionDescription:SetText(self.sections[key].description)
         self:Layout()
@@ -5405,15 +5326,22 @@ local function ensurePersonalSettings(frame)
         end)
 
     local mapCard = makeCard(mapSection, iRC:Text("PERSONAL_MAP_HEADER"))
-    if iRC.LayerDetectionUnavailable then
+    if iRC.LayerDetectionUnavailable and not iRC.LocalLayerReader then
         makeRow(mapCard, iRC:Text("LAYER_PANEL_UNAVAILABLE"), iRC:Text("LAYER_PANEL_UNAVAILABLE_DESC"))
     else
-        makeToggle(mapCard, iRC:Text("LAYER_PANEL_SHOW"), iRC:Text("PERSONAL_LAYER_PANEL_DESC"),
+        local label = iRC.LocalLayerReader and "LAYER_LOCAL_SHOW" or "LAYER_PANEL_SHOW"
+        local description = iRC.LocalLayerReader and "LAYER_LOCAL_SHOW_DESC" or "PERSONAL_LAYER_PANEL_DESC"
+        makeToggle(mapCard, iRC:Text(label), iRC:Text(description),
             function() return iRC:GetSettings().showLayerPanel == true end,
             function(value)
                 if iRC.GuildMap then iRC.GuildMap:SetLayerPanelShown(value)
                 else iRC:GetSettings().showLayerPanel = value and true or false end
             end)
+    end
+    if iRC.LayerPanelActions then
+        makeToggle(mapCard, iRC:Text("LAYER_SWAP_HOST_OFF_LOGIN"), iRC:Text("LAYER_SWAP_HOST_OFF_LOGIN_DESC"),
+            function() return iRC:GetSettings().disableLayerSwapHostOnLogin == true end,
+            function(value) iRC:GetSettings().disableLayerSwapHostOnLogin = value end)
     end
     local pinSlider, pinValue = makeSliderRow(mapCard, iRC:Text("GUILD_MAP_PIN_SIZE"),
         iRC:Text("PERSONAL_MAP_PIN_DESC"), 5, 15, 1, "5", "15")
@@ -5517,6 +5445,9 @@ function UI:RenderMemberRows()
     local frame = self.frame
     if not frame or frame.category ~= "Guild Members" then return end
     local profiles = frame.memberData or {}
+    local playerZone = GetRealZoneText and GetRealZoneText()
+    if iRC:IsSecretValue(playerZone) or type(playerZone) ~= "string" or playerZone == "" then playerZone = nil end
+    local playerKey = iRC:NormalizeName(iRC:GetPlayerName())
     local first = math.floor((frame.scroll:GetVerticalScroll() or 0) / GUILD_MEMBER_ROW_SPACING) + 1
     local scrollHeight = frame.scroll:GetHeight() or 0
     if scrollHeight < 1 then scrollHeight = 480 end
@@ -5529,17 +5460,19 @@ function UI:RenderMemberRows()
             row = makeMemberRow(frame.scrollContent, index)
             frame.memberRows[slot] = row
         end
-        setMemberRowDensity(row, false)
-        row:SetHeight(GUILD_MEMBER_ROW_HEIGHT)
-        row:SetBackdropColor(0.075, 0.062, 0.043, index % 2 == 0 and 0.60 or 0.28)
-        row:SetBackdropBorderColor(0, 0, 0, 0)
-        if not row.memberDivider then
-            row.memberDivider = row:CreateTexture(nil, "BACKGROUND")
+        if not row.memberTagBackground then
+            row.memberTagBackground = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+            row.memberTagBackground:SetPoint("TOPLEFT", row.tag, "TOPLEFT", -4, 1)
+            row.memberTagBackground:SetPoint("BOTTOMRIGHT", row.tag, "BOTTOMRIGHT", 4, -1)
+            row.memberDivider = row:CreateTexture(nil, "ARTWORK")
             row.memberDivider:SetPoint("BOTTOMLEFT", 10, 0)
             row.memberDivider:SetPoint("BOTTOMRIGHT", -10, 0)
             row.memberDivider:SetHeight(1)
-            row.memberDivider:SetColorTexture(1, 0.72, 0.22, 0.12)
+            row.memberDivider:SetColorTexture(unpack(PALETTE.rule))
         end
+        setMemberRowDensity(row, GUILD_MEMBER_ROW_HEIGHT)
+        row:SetBackdropColor(unpack(index % 2 == 0 and PALETTE.raised or PALETTE.content))
+        row:SetBackdropBorderColor(0, 0, 0, 0)
         row.memberDivider:Show()
         row:ClearAllPoints()
         row:SetAlpha(1)
@@ -5575,24 +5508,28 @@ function UI:RenderMemberRows()
         if profile.online == true then
             local hasLiveIRC = profile.verification
                 and iRC:IsLiveAddonState(profile.verification.state)
-            row.onlineTag:SetText(hasLiveIRC and "ONLINE  |  iRC" or "ONLINE")
-            row.onlineTag:SetTextColor(0.30, 1, 0.35)
+            row.onlineTag:SetText(hasLiveIRC and "Online · iRC" or "Online")
+            row.onlineTag:SetTextColor(0.53, 0.85, 0.52)
         else
             local days = tonumber(profile.lastOnlineDays)
-            row.onlineTag:SetText(days and ("OFFLINE  ·  " .. tostring(math.floor(days + 0.5)) .. "d") or "OFFLINE")
-            row.onlineTag:SetTextColor(0.58, 0.58, 0.58)
+            row.onlineTag:SetText(days and ("Offline · " .. tostring(math.floor(days + 0.5)) .. "d") or "Offline")
+            row.onlineTag:SetTextColor(unpack(PALETTE.muted))
         end
         row.onlineTag:Show()
         row.tag:ClearAllPoints()
-        row.tag:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
-        row.tag:SetText(memberTag and ("[" .. memberTag .. "]") or "")
+        row.tag:SetPoint("LEFT", row.name, "RIGHT", 10, 0)
+        row.tag:SetText(memberTag or "")
         row.tag:SetWordWrap(false)
-        if tagColor then row.tag:SetTextColor(tagColor[1], tagColor[2], tagColor[3]) end
+        if tagColor then
+            row.tag:SetTextColor(unpack(tagColor))
+            row.memberTagBackground:SetColorTexture(tagColor[1], tagColor[2], tagColor[3], 0.12)
+        end
         row.tag:SetShown(memberTag ~= nil)
+        row.memberTagBackground:SetShown(memberTag ~= nil)
         -- Reserve the status column before sizing a long full name and tag.
         local nameWidth = row.name.GetUnboundedStringWidth and row.name:GetUnboundedStringWidth() or row.name:GetStringWidth()
         row.name:SetWidth(math.max(40, math.min(300, nameWidth + 3,
-            (row:GetWidth() or 600) - 166 - (memberTag and row.tag:GetStringWidth() + 8 or 0))))
+            (row:GetWidth() or 600) - 166 - (memberTag and row.tag:GetStringWidth() + 14 or 0))))
         local classFile = tostring(profile.classFile or profile.class or "UNKNOWN"):upper()
         local classColor = (RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]) or FALLBACK_CLASS_COLORS[classFile]
         if classColor then
@@ -5603,6 +5540,7 @@ function UI:RenderMemberRows()
         row.detail:ClearAllPoints()
         row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 12, -20)
         row.detail:SetWordWrap(false)
+        row.detail:SetTextColor(unpack(PALETTE.muted))
         local level = tonumber(profile.level) or 1
         local race = tostring(profile.race or "Unknown")
         local raceKey = race:upper():gsub("[^A-Z]", "")
@@ -5614,7 +5552,9 @@ function UI:RenderMemberRows()
             .. (rankName and " · " .. rankName or "")
         local coloredDetail = "Level " .. memberColoredText(level, memberProgressColor(level, 60))
             .. (rankName and " · " .. memberColoredText(rankName, COLORS.parchment) or "")
-        row.detail:SetText(coloredDetail)
+        local zone = profile.online and (iRC:NormalizeName(profile.name) == playerKey and playerZone or profile.zone)
+        local zoneColor = zone == playerZone and COLORS.green or PALETTE.muted
+        if zone then coloredDetail = coloredDetail .. " · " .. memberColoredText(zone, zoneColor) end
         row.identityDetail:ClearAllPoints()
         row.identityDetail:SetPoint("TOPRIGHT", row, "TOPRIGHT", -12, -20)
         row.identityDetail:SetWidth(180)
@@ -5648,9 +5588,8 @@ function UI:RenderMemberRows()
                 coloredProfessions[#coloredProfessions + 1] = option[2]
             end
         end
-        if #professionNames > 0 then
-            row.detail:SetText(coloredDetail .. " | " .. table.concat(coloredProfessions, ", "))
-        end
+        if #coloredProfessions > 0 then coloredDetail = coloredDetail .. " · " .. table.concat(coloredProfessions, ", ") end
+        row.detail:SetText(coloredDetail)
         row:SetScript("OnClick", nil)
         row:SetScript("OnEnter", function(self)
             if not GameTooltip then return end
@@ -5665,6 +5604,7 @@ function UI:RenderMemberRows()
                 local liveIRC = profile.verification and iRC:IsLiveAddonState(profile.verification.state)
                 local status = liveIRC and ("Online | iRC" .. (profile.addonVersion and " v" .. profile.addonVersion or "")) or "Online"
                 GameTooltip:AddLine(status, 0.30, 1, 0.35)
+                if zone then GameTooltip:AddLine(zone, zoneColor[1], zoneColor[2], zoneColor[3], true) end
             else
                 local days = tonumber(profile.lastOnlineDays)
                 local lastOnline = "Last online unknown"
@@ -5698,52 +5638,7 @@ function UI:RenderMemberRows()
                 return
             end
             if mouseButton ~= "RightButton" then return end
-            local menu = frame.memberMenu
-            menu.profile = profile
-            menu.title:SetText(iRC:FormatPlayerName(profile.name))
-            local registered = iRC.Identity and iRC.Identity:IsPersonalCharacter(profile.name)
-            local isMain = registered and iRC.Identity:GetMainName() == iRC:FormatPlayerName(profile.name)
-            local personalBank = registered and iRC.Identity:IsPersonalBank(profile.name)
-            menu.altMenu.bank.text:SetText(personalBank and "Remove Personal Bank Alt" or "Set as Personal Bank Alt")
-            frame.styleMemberMenuButton(menu.view, "detail", true)
-            frame.styleMemberMenuButton(menu.whisper, "contact", true)
-            frame.styleMemberMenuButton(menu.alts, "character", true)
-            frame.styleMemberMenuButton(menu.altMenu.add, "character", not registered)
-            frame.styleMemberMenuButton(menu.altMenu.main, "detail", not isMain)
-            frame.styleMemberMenuButton(menu.altMenu.bank, "bank", not isMain)
-            frame.styleMemberMenuButton(menu.altMenu.remove, "danger", registered and not isMain)
-            local canManageIdentity = iRC:IsTestAdmin() == true or iRC:IsGuildMaster() == true
-                or (iRC:IsGuildConnectionActive() == true and iRC:HasGuildPermission("identity") == true)
-            menu.identityLabel:SetShown(canManageIdentity)
-            menu.assignAlt:SetShown(canManageIdentity)
-            menu.clearIdentity:SetShown(canManageIdentity)
-            if canManageIdentity then
-                local managedAssignment = iRC.Identity and iRC.Identity:GetManagedAssignment(profile.name)
-                frame.styleMemberMenuButton(menu.assignAlt, "character", true)
-                frame.styleMemberMenuButton(menu.clearIdentity, "danger", managedAssignment ~= nil)
-            end
-            menu.altMenu:Hide()
-            local showNotes = iRC.MemberNotes and iRC.MemberNotes:CanView()
-            menu.notes:SetShown(showNotes)
-            local shift = showNotes and 34 or 0
-            menu.altMenu:ClearAllPoints()
-            menu.altMenu:SetPoint("TOPLEFT", menu, "TOPRIGHT", 3, -149 - shift)
-            for _, anchor in ipairs({ {menu.contactLabel, 18, 96}, {menu.whisper, 16, 112},
-                {menu.characterLabel, 18, 149}, {menu.alts, 16, 165},
-                {menu.identityLabel, 18, 202}, {menu.assignAlt, 16, 218} }) do
-                anchor[1]:ClearAllPoints()
-                anchor[1]:SetPoint("TOPLEFT", menu, "TOPLEFT", anchor[2], -anchor[3] - shift)
-            end
-            menu:SetHeight((canManageIdentity and 260 or 214) + shift)
-            local cursorX, cursorY = GetCursorPosition()
-            menu:ClearAllPoints()
-            -- Match the Verification popup: convert physical cursor pixels to
-            -- this scaled menu's coordinate space before anchoring to UIParent.
-            local menuScale = menu:GetEffectiveScale()
-            if not menuScale or menuScale <= 0 then menuScale = UIParent:GetEffectiveScale() or 1 end
-            menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", cursorX / menuScale, cursorY / menuScale)
-            menu:Show()
-            menu:Raise()
+            frame.memberMenu:Open(profile)
         end)
         row:Show()
     end
@@ -5786,9 +5681,8 @@ function UI:RenderMemberManagementRows()
             row = makeMemberRow(frame.scrollContent, slot)
             frame.memberRows[slot] = row
         end
-        setMemberRowDensity(row, false)
+        setMemberRowDensity(row, MEMBER_MANAGEMENT_ROW_HEIGHT)
         prepareRankCard(row)
-        row:SetHeight(MEMBER_MANAGEMENT_ROW_HEIGHT)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", frame.scrollContent, "TOPLEFT", 0,
             -((index - 1) * MEMBER_MANAGEMENT_ROW_SPACING))
@@ -5962,7 +5856,7 @@ local function updateMemberRows(frame)
     applyMemberSearch(frame)
     updateMemberSuggestions(frame)
     frame.contentTitle:SetText("Guild Members")
-    frame.contentSubtitle:SetText(tostring(#profiles) .. " members · Search names, linked alts, professions and recipes.")
+    frame.contentSubtitle:SetFormattedText("%d members", #profiles)
 end
 
 -- Character progress from the Legacy challenge categories -----------------
@@ -6028,7 +5922,7 @@ local function makeProgressPlace(podium, frame, rank, place)
     number:SetTextColor(unpack(place.color))
 
     card.icon = card:CreateTexture(nil, "ARTWORK")
-    local iconSize = rank == 1 and 61 or 50
+    local iconSize = rank == 1 and 72 or 60
     card.icon:SetSize(iconSize, iconSize)
     card.icon:SetPoint("CENTER", card, "CENTER", 0, 15)
 
@@ -6052,53 +5946,91 @@ local function makeProgressPlace(podium, frame, rank, place)
     return card
 end
 
-local function progressModelUnits()
+local function readPortraitValue(callback, ...)
+    if type(callback) ~= "function" then return nil end
+    local ok, value = pcall(callback, ...)
+    if ok and not iRC:IsSecretValue(value) then return value end
+end
+
+local function canShowProgressPortrait(unit)
+    if type(unit) ~= "string" or readPortraitValue(UnitIsVisible, unit) ~= true
+        or readPortraitValue(UnitIsPlayer, unit) ~= true then return false end
+    local isRestricted = C_Secrets and C_Secrets.ShouldUnitIdentityBeSecret
+    return not isRestricted or readPortraitValue(isRestricted, unit) == false
+end
+
+local function progressUnitsByName()
     local units = {}
     local function remember(unit)
-        if UnitIsVisible then
-            local ok, visible = pcall(UnitIsVisible, unit)
-            if not ok or iRC:IsSecretValue(visible) or not visible then return end
-        end
-        local ok, value = pcall(UnitName, unit)
-        local name = ok and iRC:NormalizeName(value) or ""
-        if name ~= "" then units[name] = unit end
-    end
-    local inRaid = IsInRaid and IsInRaid()
-    if not iRC:IsSecretValue(inRaid) then
-        local ok, count = pcall(inRaid and GetNumGroupMembers or GetNumSubgroupMembers)
-        if ok and not iRC:IsSecretValue(count) and type(count) == "number" then
-            local prefix = inRaid and "raid" or "party"
-            for index = 1, count do remember(prefix .. index) end
+        if not canShowProgressPortrait(unit) then return end
+        local name = iRC:NormalizeName(readPortraitValue(GetUnitName, unit, false) or readPortraitValue(UnitName, unit))
+        if name == "" then return end
+        local previous = units[name]
+        if previous == nil then
+            units[name] = unit
+        elseif previous and readPortraitValue(UnitGUID, previous) ~= readPortraitValue(UnitGUID, unit) then
+            units[name] = false
         end
     end
     remember("player")
+    remember("target")
+    remember("focus")
+    remember("mouseover")
+    local inRaid = readPortraitValue(IsInRaid)
+    local count = readPortraitValue(inRaid and GetNumGroupMembers or GetNumSubgroupMembers)
+    if type(count) == "number" then
+        local prefix = inRaid and "raid" or "party"
+        for index = 1, count do remember(prefix .. index) end
+    end
     return units
 end
 
-local function setProgressModel(card, unit)
-    if unit and not card.model and not card.modelUnavailable then
-        local ok, model = pcall(CreateFrame, "PlayerModel", nil, card)
-        if ok and model and model.SetUnit then
-            model:SetPoint("TOPLEFT", 16, -14)
-            model:SetPoint("BOTTOMRIGHT", -16, 51)
-            model:EnableMouse(false)
-            -- The podium can still be hidden while returning from character details.
-            if model.SetKeepModelOnHide then pcall(model.SetKeepModelOnHide, model, true) end
-            if model.SetPortraitZoom then pcall(model.SetPortraitZoom, model, 0.55) end
-            card.model = model
-        else
-            if ok and model then model:Hide() end
-            card.modelUnavailable = true
+local function setProgressPortrait(card, unit)
+    local icon, entry = card.icon, card.entry
+    if type(SetPortraitTexture) == "function" and canShowProgressPortrait(unit)
+        and (not entry.guid or readPortraitValue(UnitGUID, unit) == entry.guid) then
+        icon:SetTexture(nil)
+        icon:SetTexCoord(0, 1, 0, 1)
+        -- The native setter can leave the texture empty when identity becomes restricted.
+        local ok = pcall(SetPortraitTexture, icon, unit)
+        if ok and readPortraitValue(icon.GetTexture, icon) then return end
+    end
+    setProgressIcon(icon, entry.class, card.raceIcon)
+end
+
+local function refreshProgressPortraits(podium)
+    local byName
+    for _, card in pairs(podium.cards) do
+        if card:IsShown() then
+            local entry, unit = card.entry
+            if entry.guid and type(UnitTokenFromGUID) == "function" then
+                unit = readPortraitValue(UnitTokenFromGUID, entry.guid)
+            else
+                byName = byName or progressUnitsByName()
+                unit = byName[entry.key]
+            end
+            setProgressPortrait(card, unit)
         end
     end
-    if card.model and (card.modelUnit ~= unit or card.modelName ~= card.entry.key) then
-        local ok, result = false, false
-        if unit then ok, result = pcall(card.model.SetUnit, card.model, unit) end
-        card.modelUnit = ok and result ~= false and unit or nil
-        card.modelName = card.entry.key
-    end
-    if card.model then card.model:SetShown(card.modelUnit ~= nil) end
-    card.icon:SetShown(card.modelUnit == nil)
+end
+
+local function watchProgressPortraits(podium)
+    podium:SetScript("OnShow", function(self)
+        for _, event in ipairs({ "UNIT_PORTRAIT_UPDATE", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UPDATE_MOUSEOVER_UNIT",
+            "GROUP_ROSTER_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
+            if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then self:RegisterEvent(event) end
+        end
+        refreshProgressPortraits(self)
+    end)
+    podium:SetScript("OnHide", function(self) self:UnregisterAllEvents() end)
+    podium:SetScript("OnEvent", function(self)
+        if self.portraitRefreshPending then return end
+        self.portraitRefreshPending = true
+        C_Timer.After(0.1, function()
+            self.portraitRefreshPending = nil
+            if self:IsVisible() then refreshProgressPortraits(self) end
+        end)
+    end)
 end
 
 local function updateProgressPodium(frame, entries, selected)
@@ -6121,9 +6053,11 @@ local function updateProgressPodium(frame, entries, selected)
         podium:SetPoint("TOPRIGHT", 0, 0)
         podium:SetHeight(PROGRESS_PODIUM_HEIGHT)
         podium.cards = {}
+        podium:Hide()
+        watchProgressPortraits(podium)
         frame.progressPodium = podium
     end
-    local units = progressModelUnits()
+    local connection = iRC.RosterRaces and iRC:GetConnection()
     local width = frame.scrollContent:GetWidth()
     local sideWidth = math.floor((width - 22) * 0.30)
     for rank, place in ipairs(PROGRESS_PLACES) do
@@ -6135,18 +6069,19 @@ local function updateProgressPodium(frame, entries, selected)
             end
             local entry = entries[rank]
             card.entry = entry
+            local race = iRC.RosterRaces and iRC.RosterRaces:Resolve(connection, entry.name, entry.guid, entry.race) or entry.race
+            card.raceIcon = RACE_ICONS[race]
             card:SetWidth(rank == 1 and math.min(width - 2 * sideWidth - 22, 240) or sideWidth)
             card:ClearAllPoints()
             card:SetPoint(place.anchor, podium, place.anchor, 0, 0)
             card.name:SetText(entry.label)
             card.status:SetText(entry.status)
-            setProgressIcon(card.icon, entry.class)
-            setProgressModel(card, units[entry.key])
             card:Show()
         elseif card then
             card:Hide()
         end
     end
+    if podium:IsVisible() then refreshProgressPortraits(podium) end
     podium:Show()
     return PROGRESS_PODIUM_HEIGHT + 12
 end
@@ -6258,9 +6193,11 @@ local function updateProgress(frame)
                 local rankTitle = rank and progress:GetPVPRankTitle(rank, faction)
                 local challengeCount = #challenges > 0 and iRC:Text("PROGRESS_EARNED_COUNT", earnedCount, #challenges)
                 local class = not iRC:IsSecretValue(member.classFile) and member.classFile or nil
+                local race = not iRC:IsSecretValue(member.race) and member.race or nil
+                local guid = not iRC:IsSecretValue(member.guid) and type(member.guid) == "string" and member.guid ~= "" and member.guid or nil
                 entries[#entries + 1] = {
                     kind = "member", name = member.name, key = key, label = iRC:FormatPlayerName(member.name),
-                    class = class, earned = earnedCount > 0 or (rank or 0) > 0,
+                    class = class, race = race, guid = guid, earned = earnedCount > 0 or (rank or 0) > 0,
                     earnedCount = earnedCount, pvpRank = rank, known = known,
                     status = rankTitle or challengeCount or iRC:Text(known and "PROGRESS_NO_TITLE" or "PROGRESS_NO_REPORT"),
                     detail = challengeCount or iRC:Text("PROGRESS_NO_CHALLENGE_REPORT"),
@@ -6293,6 +6230,10 @@ local GUILD_LOG_COLORS = {
 
 -- Guild activity log --------------------------------------------------------
 
+local GUILD_LOG_ROW_HEIGHT, GUILD_LOG_DATE_HEIGHT = 24, 20
+local GUILD_LOG_ROW_SPACING = GUILD_LOG_ROW_HEIGHT + 2
+local GUILD_LOG_DATE_SPACING = GUILD_LOG_DATE_HEIGHT + 3
+
 local function formatGuildLogDate(timestamp)
     if not timestamp then return "Date unknown" end
     return date("%A, %B ", timestamp) .. tostring(tonumber(date("%d", timestamp)) or date("%d", timestamp))
@@ -6301,10 +6242,10 @@ end
 
 local function createGuildLogDateMarker(parent)
     local marker = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    marker:SetHeight(26)
+    marker:SetHeight(GUILD_LOG_DATE_HEIGHT)
     marker.background = marker:CreateTexture(nil, "BACKGROUND")
     marker.background:SetAllPoints()
-    marker.label = marker:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    marker.label = marker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     marker.label:SetPoint("CENTER", marker, "CENTER", 0, 0)
     marker.leftLine = marker:CreateTexture(nil, "ARTWORK")
     marker.leftLine:SetPoint("LEFT", marker, "LEFT", 8, 0)
@@ -6330,8 +6271,7 @@ end
 
 local function renderGuildLogEventRow(frame, row, entry)
     local record = entry.record
-    setMemberRowDensity(row, true)
-    row:SetHeight(34)
+    setMemberRowDensity(row, entry.height)
     row:SetAlpha(1)
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", frame.scrollContent, "TOPLEFT", 0, -entry.offset)
@@ -6359,7 +6299,7 @@ local function renderGuildLogEventRow(frame, row, entry)
 
     if not row.logTagButton then
         local tagButton = CreateFrame("Button", nil, row)
-        tagButton:SetHeight(28)
+        tagButton:SetHeight(GUILD_LOG_ROW_HEIGHT - 2)
         tagButton:EnableMouse(true)
         tagButton:RegisterForClicks("LeftButtonUp")
         tagButton:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
@@ -6382,7 +6322,7 @@ local function renderGuildLogEventRow(frame, row, entry)
     local nameStart = eventName ~= "" and eventText:find(eventName, 1, true) or nil
     if not row.logNameButton then
         local nameButton = CreateFrame("Button", nil, row)
-        nameButton:SetHeight(28)
+        nameButton:SetHeight(GUILD_LOG_ROW_HEIGHT - 2)
         nameButton:RegisterForClicks("LeftButtonUp")
         nameButton:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
         nameButton.text = nameButton:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -6441,8 +6381,8 @@ function UI:RenderGuildLogRows()
     local scrollTop = frame.scroll:GetVerticalScroll() or 0
     local scrollHeight = frame.scroll:GetHeight() or 0
     if scrollHeight < 1 then scrollHeight = 480 end
-    local visibleTop = math.max(0, scrollTop - 40)
-    local visibleBottom = scrollTop + scrollHeight + 40
+    local visibleTop = math.max(0, scrollTop - GUILD_LOG_ROW_SPACING)
+    local visibleBottom = scrollTop + scrollHeight + GUILD_LOG_ROW_SPACING
     local rowSlot, markerSlot = 0, 0
 
     for _, entry in ipairs(entries) do
@@ -6513,14 +6453,14 @@ local function updateGuildLog(frame)
             local isToday = dateKey == todayKey
             local label = (isToday and "TODAY  -  " or "") .. formatGuildLogDate(timestamp)
             layout[#layout + 1] = {
-                kind = "DATE", offset = yOffset, height = 28, label = label, isToday = isToday,
+                kind = "DATE", offset = yOffset, height = GUILD_LOG_DATE_HEIGHT, label = label, isToday = isToday,
             }
             dateSections[#dateSections + 1] = { offset = yOffset, label = label, isToday = isToday }
-            yOffset = yOffset + 32
+            yOffset = yOffset + GUILD_LOG_DATE_SPACING
             previousDateKey = dateKey
         end
-        layout[#layout + 1] = { kind = "EVENT", offset = yOffset, height = 34, record = record }
-        yOffset = yOffset + 38
+        layout[#layout + 1] = { kind = "EVENT", offset = yOffset, height = GUILD_LOG_ROW_HEIGHT, record = record }
+        yOffset = yOffset + GUILD_LOG_ROW_SPACING
     end
 
     frame.guildLogLayout = layout
@@ -6555,7 +6495,7 @@ local function updateGuildLog(frame)
         end
         local active = sections[activeIndex]
         local nextSection = sections[activeIndex + 1]
-        local pushOffset = nextSection and math.min(0, nextSection.offset - scrollOffset - 28) or 0
+        local pushOffset = nextSection and math.min(0, nextSection.offset - scrollOffset - GUILD_LOG_DATE_HEIGHT) or 0
         sticky:ClearAllPoints()
         sticky:SetPoint("TOPLEFT", self.scroll, "TOPLEFT", 0, pushOffset)
         sticky:SetPoint("TOPRIGHT", self.scroll, "TOPRIGHT", 0, pushOffset)
@@ -7260,6 +7200,9 @@ updateGuildOverview = function(frame)
         .. updated .. ".")
 end
 
+local groupLevelOptions = {}
+for level = 1, 60 do groupLevelOptions[level] = level end
+
 local function updateGuildRules(frame)
     for _, card in ipairs(frame.raceCards) do card:Hide() end
     for _, section in pairs(frame.factionSections) do section:Hide() end
@@ -7318,6 +7261,10 @@ local function updateGuildRules(frame)
             active = rules.raceLock == true,
             activeLabel = "ENFORCED",
             inactiveLabel = "NOT REQUIRED",
+            settingValue = iRC:GetGuildRace(),
+            settingOptions = iRC:GetAvailableGuildRaces(),
+            settingText = function(value) return value ~= "" and iRC:Text("GUILD_RACE_" .. value) or iRC.L.RULESET_METADATA_UNKNOWN end,
+            setTarget = function(value) return iRC:SetGuildRace(value) end,
             set = function(value) return iRC:SetConnectionRule("raceLock", value) end,
         },
         {
@@ -7342,6 +7289,10 @@ local function updateGuildRules(frame)
             inactiveLabel = "NOT REQUIRED",
             available = rules.raceLock == true,
             dependencyDepth = 1,
+            settingValue = rules.sameRaceMinimumLevel or 1,
+            settingOptions = groupLevelOptions,
+            settingText = function(value) return "Level " .. value end,
+            setTarget = function(value) return iRC:SetSameRaceMinimumLevel(value) end,
             set = function(value) return iRC:SetConnectionRule("sameRaceGroupsOnly", value) end,
         },
         {
@@ -7417,6 +7368,10 @@ local function updateGuildRules(frame)
             active = rules.guildGroupsOnly == true,
             activeLabel = "REQUIRED",
             inactiveLabel = "NOT REQUIRED",
+            settingValue = rules.guildGroupsMinimumLevel or 1,
+            settingOptions = groupLevelOptions,
+            settingText = function(value) return "Level " .. value end,
+            setTarget = function(value) return iRC:SetGuildGroupsMinimumLevel(value) end,
             set = function(value) return iRC:SetConnectionRule("guildGroupsOnly", value) end,
         },
         {
@@ -7983,24 +7938,27 @@ local function guildCardGap(group)
     return expandedGuildCards[guildCardKey(group)] == true and 8 or 1
 end
 
-local function guildReportAge(group)
-    local timestamp = tonumber(group.timestamp)
-    if not timestamp or timestamp <= 0 then return iRC:Text("RULESET_METADATA_UNKNOWN") end
-    local elapsed = math.max(0, time() - timestamp)
+local function guildReportAge(timestamp, elapsed)
+    if not elapsed then return iRC:Text("RULESET_METADATA_UNKNOWN") end
     if elapsed < 60 then return iRC:Text("GUILD_DIRECTORY_UPDATED_NOW") end
     if elapsed < 3600 then return iRC:Text("GUILD_DIRECTORY_UPDATED_MINUTES", math.floor(elapsed / 60)) end
     if elapsed < 86400 then return iRC:Text("GUILD_DIRECTORY_UPDATED_HOURS", math.floor(elapsed / 3600)) end
     return iRC:Text("GUILD_DIRECTORY_UPDATED_DATE", date("%Y-%m-%d", timestamp))
 end
 
-local function guildRowReportAge(group)
-    local timestamp = tonumber(group.timestamp)
-    if not timestamp or timestamp <= 0 then return "?" end
-    local elapsed = math.max(0, time() - timestamp)
+local function guildRowReportAge(elapsed)
+    if not elapsed then return "?" end
     if elapsed < 60 then return iRC:Text("GUILD_DIRECTORY_AGE_NOW") end
     if elapsed < 3600 then return iRC:Text("GUILD_DIRECTORY_AGE_MINUTES", math.floor(elapsed / 60)) end
     if elapsed < 86400 then return iRC:Text("GUILD_DIRECTORY_AGE_HOURS", math.floor(elapsed / 3600)) end
     return iRC:Text("GUILD_DIRECTORY_AGE_DAYS", math.floor(elapsed / 86400))
+end
+
+local function guildReportAgeColor(elapsed)
+    if not elapsed then return PALETTE.muted end
+    if elapsed <= 5 * 86400 then return COLORS.green end
+    if elapsed <= 10 * 86400 then return iRC.ColorValues.Yellow end
+    return COLORS.red
 end
 
 local function guildDirectoryStatLabels(sortKey)
@@ -8085,12 +8043,16 @@ local function setRaceCard(card, group, forceExpanded, sortKey)
             end
         end
     end
+    local reportTimestamp = tonumber(group.timestamp) or 0
+    local elapsed = reportTimestamp > 0 and math.max(0, time() - reportTimestamp) or nil
+    local updateColor = guildReportAgeColor(elapsed)
     card.rowAge:ClearAllPoints()
     card.rowAge:SetShown(columns.updated ~= nil)
     if columns.updated then
         card.rowAge:SetPoint("TOPLEFT", card, "TOPLEFT", columns.updated.left, -14)
         card.rowAge:SetWidth(columns.updated.width)
-        card.rowAge:SetText(guildRowReportAge(group))
+        card.rowAge:SetText(guildRowReportAge(elapsed))
+        card.rowAge:SetTextColor(unpack(updateColor))
     end
     card.report, card.guildKey = group, guildCardKey(group)
     local expanded = forceExpanded
@@ -8106,16 +8068,17 @@ local function setRaceCard(card, group, forceExpanded, sortKey)
     card.rowAccent:SetShown(not expanded)
     local shade = card.rowShade or 0.025
     if expanded then
-        card.header.background:SetColorTexture(0.18, 0.115, 0.025, 0.98)
+        card.header.background:SetColorTexture(unpack(PALETTE.selected))
     else
         card.header.background:SetColorTexture(shade, shade, shade, 0.9)
     end
-    local reportTimestamp = tonumber(group.timestamp) or 0
     local reportTime = reportTimestamp > 0
         and date("%Y-%m-%d %H:%M", reportTimestamp) or iRC:Text("RULESET_METADATA_UNKNOWN")
     local reportSender = iRC:FormatPlayerName(group.relayedBy or group.name or iRC:Text("RULESET_METADATA_UNKNOWN"))
     card.reportMetadata = iRC:Text("GUILD_STATS_REPORT_META", reportTime, reportSender)
-    card.freshness:SetText(guildReportAge(group) .. (group.cached and (" · " .. iRC:Text("RL_GRID_CACHED")) or ""))
+    card.freshness:SetText(guildReportAge(reportTimestamp, elapsed)
+        .. (group.cached and (" · " .. iRC:Text("RL_GRID_CACHED")) or ""))
+    card.freshness:SetTextColor(unpack(updateColor))
     card.expandButton:SetText(expanded and "-" or "+")
     for _, field in ipairs({ card.rulesSeparator, card.detailsGuildName, card.descriptionTitle, card.description, card.rulesTitle,
         card.rulesText, card.progressTitle, card.progressText, card.classesTitle, card.detailStats, card.classText, card.classBar,
@@ -8542,6 +8505,7 @@ function UI:Refresh()
         iRC:HideManagementPanels()
         if iRC.ConnectionDashboard and iRC.ConnectionDashboard.HideEmbedded then iRC.ConnectionDashboard:HideEmbedded() end
     end
+    if not dashboardTab then self:UpdateVerificationAttention() end
     if frame.category ~= "Guild Members" and frame.category ~= "Guild Overview" then
         frame.professionReport:Hide()
         if frame.memberExportReport then frame.memberExportReport:Hide() end
@@ -8572,11 +8536,7 @@ function UI:Refresh()
     end
     if showRulesViewToggle then
         frame.rulesViewToggle.text:SetText(frame.rulesViewAsMember and "Back to edit" or "View as member")
-        frame.rulesViewToggle:SetBackdropColor(frame.rulesViewAsMember and 0.18 or 0.055,
-            frame.rulesViewAsMember and 0.09 or 0.045, frame.rulesViewAsMember and 0.025 or 0.035, 0.98)
-        frame.rulesViewToggle:SetBackdropBorderColor(frame.rulesViewAsMember and COLORS.gold[1] or 0.28,
-            frame.rulesViewAsMember and COLORS.gold[2] or 0.23, frame.rulesViewAsMember and COLORS.gold[3] or 0.16,
-            frame.rulesViewAsMember and 1 or 0.9)
+        setActionSelection(frame.rulesViewToggle, frame.rulesViewAsMember)
     end
     frame.memberProfessionSearch:SetShown(not embeddedManagement and frame.category == "Guild Members")
     frame.memberExport:SetShown(not embeddedManagement and frame.category == "Guild Members")
@@ -8587,10 +8547,7 @@ function UI:Refresh()
         button:SetShown(shown)
         if shown then
             local active = (frame.progressBucket or "PVE") == (button == frame.progressTabs[1] and "PVE" or "PVP")
-            button:SetBackdropColor(active and 0.18 or 0.055, active and 0.09 or 0.045,
-                active and 0.025 or 0.035, 0.96)
-            button:SetBackdropBorderColor(active and COLORS.gold[1] or 0.28,
-                active and COLORS.gold[2] or 0.23, active and COLORS.gold[3] or 0.16, 1)
+            iRC:UpdatePanelNavigation(button, button.text, active)
         end
     end
     frame.progressBack:SetShown(frame.category == "Progress" and frame.progressSelectedName ~= nil)
@@ -8603,12 +8560,7 @@ function UI:Refresh()
         local shown = not embeddedManagement and frame.category == "Guild Members"
         button:SetShown(shown)
         if shown then
-            local active = button.filterKey == (frame.memberOnlineFilter or "ALL")
-            button:SetBackdropColor(active and 0.18 or 0.055, active and 0.09 or 0.045,
-                active and 0.025 or 0.035, 0.96)
-            button:SetBackdropBorderColor(active and COLORS.gold[1] or 0.28,
-                active and COLORS.gold[2] or 0.23, active and COLORS.gold[3] or 0.16, active and 1 or 0.9)
-            button.text:SetTextColor(active and 1 or 0.78, active and 0.82 or 0.72, active and 0.36 or 0.62)
+            iRC:UpdatePanelNavigation(button, button.text, button.filterKey == (frame.memberOnlineFilter or "ALL"))
         end
     end
     frame.guildStatsSearch:SetShown(not embeddedManagement and frame.category == "Race Overview")
@@ -8625,12 +8577,7 @@ function UI:Refresh()
             button:ClearAllPoints()
             button:SetPoint("TOPLEFT", frame.main, "TOPLEFT", memberTabX, -47)
             memberTabX = memberTabX + button:GetWidth() + 8
-            local active = button.viewKey == frame.memberManagementView
-            button:SetBackdropColor(active and 0.18 or 0.055, active and 0.09 or 0.045,
-                active and 0.025 or 0.035, 0.96)
-            button:SetBackdropBorderColor(active and COLORS.gold[1] or 0.28,
-                active and COLORS.gold[2] or 0.23, active and COLORS.gold[3] or 0.16, active and 1 or 0.9)
-            button.text:SetTextColor(active and 1 or 0.78, active and 0.82 or 0.72, active and 0.36 or 0.62)
+            iRC:UpdatePanelNavigation(button, button.text, button.viewKey == frame.memberManagementView)
         end
     end
     local showInactiveControls = memberManagement and frame.memberManagementView == "INACTIVE"
@@ -8660,22 +8607,12 @@ function UI:Refresh()
         button:SetShown(shown)
         if shown then
             local active = button.viewKey and button.viewKey == guildStatsView or button.filterKey == guildStatsFilter
-            if button.activeGlow then button.activeGlow:SetColorTexture(COLORS.gold[1], COLORS.gold[2], COLORS.gold[3], active and 0.18 or 0) end
-            button:SetBackdropColor(active and 0.18 or 0.055, active and 0.09 or 0.045, active and 0.025 or 0.035, 0.98)
-            button:SetBackdropBorderColor(active and COLORS.gold[1] or 0.28, active and COLORS.gold[2] or 0.23,
-                active and COLORS.gold[3] or 0.16, active and 1 or 0.9)
-            button.text:SetFontObject(active and GameFontHighlight or GameFontNormal)
-            button.text:SetTextColor(active and 1 or 0.78, active and 0.82 or 0.72, active and 0.36 or 0.62)
+            iRC:UpdatePanelNavigation(button, button.text, active)
         end
     end
     for _, button in ipairs(frame.guildDirectorySortButtons or {}) do
         button:SetShown(frame.category == "Race Overview")
-        local sort = frame.guildDirectorySort or "PVE"
-        local selected = button.sortKey == sort
-        button:SetBackdropColor(selected and 0.16 or 0.055, selected and 0.09 or 0.045, 0.025, 0.98)
-        button:SetBackdropBorderColor(selected and COLORS.gold[1] or 0.28,
-            selected and COLORS.gold[2] or 0.23, selected and COLORS.gold[3] or 0.16, 1)
-        button.text:SetTextColor(unpack(selected and COLORS.gold or COLORS.muted))
+        iRC:UpdatePanelNavigation(button, button.text, button.sortKey == (frame.guildDirectorySort or "PVE"))
     end
     frame.scroll:ClearAllPoints()
     local usesSearchHeader = frame.category == "Race Overview" or frame.category == "Guild Log"
@@ -8693,6 +8630,13 @@ function UI:Refresh()
     end
     frame.contentTitle:SetShown(not embeddedManagement)
     frame.contentSubtitle:SetShown(not embeddedManagement)
+    frame.contentRule:SetShown(not embeddedManagement)
+    local reserve = frame.memberProfessionSearch:IsShown() and 386
+        or frame.guildOverviewRefresh:IsShown() and 428
+        or frame.rulesExceptions:IsShown() and (showRulesViewToggle and 345 or 185)
+        or showRulesViewToggle and 175
+        or frame.raceRefresh:IsShown() and 290 or 16
+    frame.contentTitle:SetWidth(math.max(160, frame.main:GetWidth() - 15 - reserve))
     frame.cacheUpdating:SetShown(frame.category == "Race Overview" and iRC.RaceGrid and iRC.RaceGrid:IsCacheUpdating())
     local connection = iRC:GetConnection()
     if connection and iRC:IsGuildConnectionActive() then

@@ -189,12 +189,11 @@ end
 local function makeButton(parent, width, text)
     local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
     button:SetSize(width, 24)
-    button:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    button:SetBackdropColor(0.075, 0.055, 0.035, 0.98)
-    button:SetBackdropBorderColor(0.72, 0.43, 0.08, 1)
+    iRC:StylePanelSurface(button, iRC.PanelColors.control)
     button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     button.text:SetPoint("CENTER")
     button.text:SetText(text)
+    button.text:SetTextColor(unpack(iRC.PanelColors.text))
     button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     return button
 end
@@ -891,18 +890,19 @@ end
 
 function Recruitment:Create(parent)
     if self.panel then return self.panel end
+    local palette = iRC.PanelColors
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetAllPoints(parent)
     panel:SetFrameLevel(parent:GetFrameLevel() + 5)
     panel:EnableMouse(true)
     panel.background = panel:CreateTexture(nil, "BACKGROUND")
     panel.background:SetAllPoints()
-    panel.background:SetColorTexture(0.006, 0.006, 0.006, 1)
+    panel.background:SetColorTexture(unpack(palette.content))
 
     panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     panel.title:SetPoint("TOPLEFT", 18, -14)
     panel.title:SetText("Recruitment")
-    panel.title:SetTextColor(1, 0.82, 0)
+    panel.title:SetTextColor(unpack(palette.text))
     panel.viewTabs = {}
     panel.viewTabs.blocked = makeButton(panel, 170, "Blocked / Anti-Spam")
     panel.viewTabs.blocked:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -18, -8)
@@ -920,6 +920,7 @@ function Recruitment:Create(parent)
     panel.help:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -5)
     panel.help:SetPoint("RIGHT", panel, "RIGHT", -18, 0)
     panel.help:SetJustifyH("LEFT")
+    panel.help:SetTextColor(unpack(palette.muted))
     panel.help:SetText("Choose all classes or one class for the selected level range. WoW requires each WHO search to be initiated by you. Contacted and blocked players are shared and excluded from later scans.")
 
     local minLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")

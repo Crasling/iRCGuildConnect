@@ -27,6 +27,7 @@ local topicForPage = {
 }
 
 local function CreateGuideWindow()
+    local palette = iRC.PanelColors
     local frame = CreateFrame("Frame", "iRCGuideFrame", UIParent, "BackdropTemplate")
     frame:SetSize(WIDTH, HEIGHT)
     frame:SetPoint("CENTER")
@@ -39,20 +40,12 @@ local function CreateGuideWindow()
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetScript("OnHide", frame.StopMovingOrSizing)
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 12,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    frame:SetBackdropColor(0.055, 0.045, 0.035, 0.98)
-    frame:SetBackdropBorderColor(0.55, 0.41, 0.17, 1)
+    iRC:StylePanelSurface(frame, palette.window, palette.edge)
     frame:Hide()
     table.insert(UISpecialFrames, frame:GetName())
 
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -4, -4)
-    close:SetScript("OnClick", function() frame:Hide() end)
+    local close = iRC:CreatePanelCloseButton(frame, function() frame:Hide() end)
+    close:SetPoint("TOPRIGHT", -9, -9)
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 20, -17)
@@ -62,10 +55,11 @@ local function CreateGuideWindow()
     rule:SetPoint("TOPLEFT", 19, -46)
     rule:SetPoint("TOPRIGHT", -19, -46)
     rule:SetHeight(1)
-    rule:SetColorTexture(0.55, 0.41, 0.17, 0.8)
+    rule:SetColorTexture(unpack(palette.rule))
 
     local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 206, -63)
+    heading:SetTextColor(unpack(palette.text))
 
     local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 206, -98)
@@ -83,13 +77,9 @@ local function CreateGuideWindow()
     local buttons, sections = {}, {}
     function frame:ShowTopic(key)
         local button = buttons[key] or buttons.start
-        if self.selected then
-            self.selected.background:SetColorTexture(0.11, 0.085, 0.06, 1)
-            self.selected.label:SetTextColor(0.84, 0.77, 0.65)
-        end
+        if self.selected then iRC:UpdatePanelNavigation(self.selected, self.selected.label, false) end
         self.selected = button
-        button.background:SetColorTexture(0.24, 0.16, 0.06, 1)
-        button.label:SetTextColor(1, 0.79, 0.37)
+        iRC:UpdatePanelNavigation(button, button.label, true)
         heading:SetText(button.topic.title)
 
         local y = 0
@@ -126,14 +116,11 @@ local function CreateGuideWindow()
         button:SetPoint("TOPLEFT", 19, -60 - (index - 1) * (TOPIC_HEIGHT + 5))
         button:SetSize(TOPIC_WIDTH, TOPIC_HEIGHT)
         button:EnableMouse(true)
-        button.background = button:CreateTexture(nil, "BACKGROUND")
-        button.background:SetAllPoints()
-        button.background:SetColorTexture(0.11, 0.085, 0.06, 1)
+        iRC:StylePanelNavigation(button)
         button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         button.label:SetPoint("LEFT", 9, 0)
         button.label:SetText(topic.title)
-        button.label:SetTextColor(0.84, 0.77, 0.65)
-        button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        button.label:SetTextColor(unpack(palette.muted))
         button.topic = topic
         button:SetScript("OnClick", function(self) frame:ShowTopic(self.topic.key) end)
         buttons[topic.key] = button

@@ -97,9 +97,7 @@ local function formatAttentionTimer(startedAt)
 end
 
 local function setBackdrop(frame, background, border)
-    frame:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    frame:SetBackdropColor(unpack(background))
-    frame:SetBackdropBorderColor(unpack(border))
+    iRC:StylePanelSurface(frame, background, border)
 end
 
 local function makeRow(parent, index)
@@ -130,6 +128,12 @@ local function makeRow(parent, index)
     row.statusAccent:SetPoint("BOTTOMLEFT", 1, 3)
     row.statusAccent:SetWidth(2)
     row.statusAccent:Hide()
+    row.divider = row:CreateTexture(nil, "ARTWORK")
+    row.divider:SetPoint("BOTTOMLEFT", 10, 0)
+    row.divider:SetPoint("BOTTOMRIGHT", -10, 0)
+    row.divider:SetHeight(1)
+    row.divider:SetColorTexture(unpack(iRC.PanelColors.rule))
+    row.divider:Hide()
     return row
 end
 
@@ -150,6 +154,7 @@ end
 
 function Dashboard:Create()
     if self.frame then return self.frame end
+    local palette = iRC.PanelColors
     local frame = CreateFrame("Frame", "iRCConnectionFrame", UIParent, "BackdropTemplate")
     frame:SetSize(1020, 650)
     frame:SetScale(1)
@@ -161,7 +166,7 @@ function Dashboard:Create()
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetFrameStrata("HIGH")
     frame:SetClampedToScreen(true)
-    setBackdrop(frame, { 0.025, 0.022, 0.018, 0.98 }, { 0.46, 0.37, 0.20, 1 })
+    setBackdrop(frame, palette.window, palette.edge)
     frame:Hide()
     frame:HookScript("OnShow", function() iRC:CloseOtherAddonMenus() end)
     frame.attentionTimerElapsed = 0
@@ -204,23 +209,22 @@ function Dashboard:Create()
     titleBar:SetPoint("TOPLEFT", 12, -12)
     titleBar:SetPoint("TOPRIGHT", -12, -12)
     titleBar:SetHeight(54)
-    setBackdrop(titleBar, { 0.10, 0.07, 0.035, 0.98 }, { 0.55, 0.41, 0.17, 1 })
+    setBackdrop(titleBar, palette.header, palette.clear)
     local title = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -11)
     title:SetText(iRC.DisplayName)
     title:SetTextColor(unpack(ORANGE))
     frame.status = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.status:SetPoint("BOTTOM", 0, 9)
-    frame.close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    frame.close:SetPoint("TOPRIGHT", 3, 3)
-    frame.close:SetScript("OnClick", function() frame:Hide() end)
+    frame.close = iRC:CreatePanelCloseButton(titleBar, function() frame:Hide() end)
+    frame.close:SetPoint("RIGHT", -8, 0)
 
     local sidebar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     sidebar:SetPoint("TOPLEFT", 15, -77)
     sidebar:SetPoint("BOTTOMLEFT", 15, 16)
     sidebar:SetWidth(194)
     frame.sidebar = sidebar
-    setBackdrop(sidebar, { 0.10, 0.065, 0.03, 0.98 }, { 0.54, 0.40, 0.16, 1 })
+    setBackdrop(sidebar, palette.sidebar, palette.clear)
     local sideTitle = sidebar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     sideTitle:SetPoint("TOPLEFT", 14, -14)
     sideTitle:SetText(iRC:Text("DASHBOARD_VERIFICATION_TITLE"))
@@ -275,16 +279,22 @@ function Dashboard:Create()
     local main = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     main:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 12, 0)
     main:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -15, 16)
-    setBackdrop(main, { 0.055, 0.047, 0.038, 0.98 }, { 0.46, 0.37, 0.21, 1 })
+    setBackdrop(main, palette.content)
     frame.main = main
     frame.title = main:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.title:SetPoint("TOPLEFT", 15, -14)
-    frame.title:SetTextColor(unpack(ORANGE))
-    frame.subtitle = main:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    frame.title:SetPoint("TOPLEFT", 15, -9)
+    frame.title:SetTextColor(unpack(palette.text))
+    frame.subtitle = main:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     frame.subtitle:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 0, -5)
     frame.subtitle:SetPoint("RIGHT", main, "RIGHT", -20, 0)
     frame.subtitle:SetJustifyH("LEFT")
     frame.subtitle:SetWordWrap(true)
+    frame.subtitle:SetTextColor(unpack(palette.muted))
+    local headingRule = main:CreateTexture(nil, "ARTWORK")
+    headingRule:SetPoint("TOPLEFT", 15, -43)
+    headingRule:SetPoint("TOPRIGHT", -16, -43)
+    headingRule:SetHeight(1)
+    headingRule:SetColorTexture(unpack(palette.rule))
     frame.verificationSearch = CreateFrame("EditBox", nil, main, "InputBoxTemplate")
     frame.verificationSearch:SetSize(220, 24)
     frame.verificationSearch:SetPoint("TOPRIGHT", main, "TOPRIGHT", -16, -13)
@@ -419,17 +429,12 @@ function Dashboard:Create()
     end
     frame.filterButtons, frame.filters, frame.headers = {}, {}, {}
     for index = 1, 5 do
-        local button = CreateFrame("Button", nil, main, "BackdropTemplate")
-        button:SetSize(160, 27)
+        local button = iRC:CreatePanelFilterButton(main, 160, 27, "")
         button:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + (index - 1) * 166, -116)
-        setBackdrop(button, { 0.055, 0.045, 0.035, 0.96 }, { 0.28, 0.23, 0.16, 0.9 })
-        button.activeGlow = button:CreateTexture(nil, "BACKGROUND")
-        button.activeGlow:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
-        button.activeGlow:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
-        button.activeGlow:SetColorTexture(0, 0, 0, 0)
-        button.attentionGlow = button:CreateTexture(nil, "BACKGROUND", nil, -1)
-        button.attentionGlow:SetPoint("TOPLEFT", button, "TOPLEFT", -3, 3)
-        button.attentionGlow:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 3, -3)
+        button.attentionGlow = button:CreateTexture(nil, "ARTWORK")
+        button.attentionGlow:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -1)
+        button.attentionGlow:SetPoint("TOPRIGHT", button, "TOPRIGHT", -3, -1)
+        button.attentionGlow:SetHeight(2)
         button.attentionGlow:SetColorTexture(1, 0.08, 0.02, 1)
         button.attentionGlow:SetAlpha(0)
         button.attentionAnimation = button.attentionGlow:CreateAnimationGroup()
@@ -439,11 +444,6 @@ function Dashboard:Create()
         pulse:SetToAlpha(0.72)
         pulse:SetDuration(0.65)
         pulse:SetSmoothing("IN_OUT")
-        button.text = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        button.text:SetPoint("CENTER")
-        button.highlight = button:CreateTexture(nil, "HIGHLIGHT")
-        button.highlight:SetAllPoints(button)
-        button.highlight:SetColorTexture(1, 0.72, 0.22, 0.10)
         button:Hide()
         frame.filterButtons[index] = button
     end
@@ -472,6 +472,11 @@ function Dashboard:Create()
     scroll:SetPoint("TOPLEFT", main, "TOPLEFT", 14, -168)
     scroll:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", -31, 14)
     frame.scroll = scroll
+    local columnBand = main:CreateTexture(nil, "BACKGROUND")
+    columnBand:SetPoint("BOTTOMLEFT", scroll, "TOPLEFT", 0, 1)
+    columnBand:SetPoint("BOTTOMRIGHT", scroll, "TOPRIGHT", 0, 1)
+    columnBand:SetHeight(18)
+    columnBand:SetColorTexture(unpack(palette.raised))
     frame.content = CreateFrame("Frame", nil, scroll)
     frame.content:SetWidth(722)
     frame.content:SetHeight(1)
@@ -513,8 +518,8 @@ function Dashboard:Create()
     menuHint:SetPoint("TOPLEFT", menuTitle, "BOTTOMLEFT", 0, -3)
     menuHint:SetText(iRC:Text("MEMBER_MENU_ACTION_HINT"))
     frame.memberMenu.hint = menuHint
-    local menuClose = CreateFrame("Button", nil, frame.memberMenu, "UIPanelCloseButton")
-    menuClose:SetPoint("TOPRIGHT", 4, 4)
+    local menuClose = iRC:CreatePanelCloseButton(frame.memberMenu, function() frame.memberMenu:Hide() end)
+    menuClose:SetPoint("TOPRIGHT", -4, -4)
 
     frame.memberReport = iRC.VerificationReport:Create(frame)
     local function showGuildFoundReport(targetName)
@@ -649,8 +654,10 @@ local function setHeaders(frame, values, sortKeys, defaultKey, columnX, columnWi
         local key = sortKeys and sortKeys[index]
         header.sortKey = key
         header.alphabetical = key == "name" or key == "race" or key == "class" or key == "source"
-        local indicator = key and key == frame.sortKey and (frame.sortAscending and " ^" or " v") or ""
+        local sorted = key and key == frame.sortKey
+        local indicator = sorted and (frame.sortAscending and " ^" or " v") or ""
         header.text:SetText((values[index] or "") .. indicator)
+        header.text:SetTextColor(unpack(sorted and iRC.PanelColors.category or iRC.PanelColors.muted))
         header:SetShown(key ~= nil)
     end
 end
@@ -682,12 +689,7 @@ local function setFilters(frame, choices)
                 verification and (frame.embedded and -118 or -83) or (frame.embedded and -140 or -124))
             local active = choice.id == selected
             button.text:SetText(choice.label .. (choice.count ~= nil and (" (" .. choice.count .. ")") or ""))
-            button.text:SetWordWrap(false)
-            button.activeGlow:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], active and 0.18 or 0)
-            button:SetBackdropColor(active and 0.18 or 0.055, active and 0.09 or 0.045, active and 0.025 or 0.035, 0.98)
-            button:SetBackdropBorderColor(active and ORANGE[1] or 0.28, active and ORANGE[2] or 0.23, active and ORANGE[3] or 0.16, active and 1 or 0.9)
-            button.text:SetFontObject(active and GameFontHighlight or GameFontNormal)
-            button.text:SetTextColor(active and 1 or 0.78, active and 0.82 or 0.72, active and 0.36 or 0.62)
+            iRC:UpdatePanelNavigation(button, button.text, active)
             if choice.flash then
                 if not button.attentionAnimation:IsPlaying() then button.attentionAnimation:Play() end
             else
@@ -701,6 +703,8 @@ local function setFilters(frame, choices)
             end)
             button:Show()
         else
+            button.attentionAnimation:Stop()
+            button.attentionGlow:SetAlpha(0)
             button:Hide()
         end
     end
@@ -815,10 +819,11 @@ local function renderRow(row, data)
         row.columns[column]:SetTextColor(unpack(columnColor or (column == 1 and (color or ORANGE) or GRAY)))
     end
     local border = color or ORANGE
+    row.divider:SetShown(data.verificationList == true)
     if data.verificationList then
         local x, width = data.columnX or VERIFICATION_COLUMN_X, data.columnWidth or VERIFICATION_COLUMN_WIDTH
-        row:SetBackdropColor(0.065, 0.055, 0.040, data.stripe and 0.85 or 0.42)
-        row:SetBackdropBorderColor(0.18, 0.15, 0.10, 0.45)
+        row:SetBackdropColor(unpack(data.stripe and iRC.PanelColors.raised or iRC.PanelColors.content))
+        row:SetBackdropBorderColor(0, 0, 0, 0)
         row.statusAccent:SetColorTexture(border[1], border[2], border[3], 0.85)
         row.statusAccent:Show()
         row.columns[1]:ClearAllPoints()
@@ -886,6 +891,7 @@ local function getEffectiveVerificationState(member, progressionMode, usesGuildF
     local progressionRulesActive = progressionMode ~= "NONE"
     local guildFoundApplies = progressionRulesActive and (personalBank or (usesGuildFound
         and iRC:IsGuildFoundProgressionApplicable(member.level, member.selfFound, connection and connection.rules)))
+    if guildFoundApplies and guildFoundStatus and guildFoundStatus.playtimeReviewPending then return "attention" end
     if state == "verified" and guildFoundApplies and guildFoundStatus and guildFoundStatus.clean == false then
         return "attention"
     end
@@ -972,11 +978,17 @@ materializeVerificationRow = function(data)
         cleanText = iRC:Text("VERIFICATION_GOLD", iRC:Text("RL_STATUS_UNKNOWN"))
     elseif guildFoundApplies and guildFoundStatus and guildFoundStatus.clean == false then
         cleanText = iRC:Text("VERIFICATION_GOLD", iRC:Text("RL_FLAGGED"))
+    elseif guildFoundApplies and guildFoundStatus and guildFoundStatus.playtimeReviewPending then
+        cleanText = iRC:Text("GF_REPORT_PLAYED_REVIEW")
     elseif guildFoundApplies
         and guildFoundStatus and guildFoundStatus.clean ~= nil then
         cleanText = iRC:Text("VERIFICATION_GOLD", iRC:Text(guildFoundStatus.clean and "RL_CLEAN" or "RL_FLAGGED"))
     end
-    if not hasLiveAddon then progressText, cleanText, progressColor = "", "", GRAY end
+    if not hasLiveAddon then
+        progressText, progressColor = "", GRAY
+        cleanText = guildFoundApplies and guildFoundStatus and guildFoundStatus.playtimeReviewPending
+            and iRC:Text("GF_REPORT_PLAYED_REVIEW") or ""
+    end
     -- Keep the hover aligned with the current row. Historical evidence and
     -- review timestamps belong in the full report, even after a clean review.
     local tooltipLines = { displayMemberName(member.name), verification.label }
@@ -1016,6 +1028,7 @@ materializeVerificationRow = function(data)
         data.columnColors[4] = progressColor
         data.columnColors[5] = (selfFoundViolation
             or (hasLiveAddon and guildFoundApplies and guildFoundStatus and guildFoundStatus.clean == false)) and RED
+            or (guildFoundApplies and guildFoundStatus and guildFoundStatus.playtimeReviewPending and ORANGE)
             or (monitoringUnknown and GRAY)
             or (not lowerLevelStatusOK and (lowerLevelOffline and GRAY or RED)
             or (belowMaxLevel and GREEN
@@ -1026,21 +1039,42 @@ end
 
 -- Attention reminders -------------------------------------------------------
 
-function Dashboard:GetNeedsAttentionCount()
-    if not iRC:IsGuildConnectionActive() then return 0 end
+local function getVerificationModel(dashboard, connection)
     local rules = iRC:GetConnectionRules() or {}
     local progressionMode = iRC:GetProgressionMode(rules)
+    local responseRequired = iRC:IsAddonResponseRequired(connection)
     local usesGuildFound = progressionMode == "SELF_FOUND_OR_GUILD_FOUND" or progressionMode == "GUILD_FOUND"
         or (progressionMode == "SELF_FOUND" and iRC:GetMaxLevelProgressionMode(rules) == "GUILD_FOUND")
-    local attention = 0
-    local connection = iRC:GetConnection()
-    for _, member in ipairs(iRC:GetGuildRosterRows()) do
-        local state = getEffectiveVerificationState(member, progressionMode, usesGuildFound, connection)
-        if iRC:IsAttentionVerificationState(state) then
-            attention = attention + 1
-        end
+    local members = iRC:GetGuildRosterRows()
+    local rosterRevision = iRC.GetGuildRosterRevision and iRC:GetGuildRosterRevision()
+    local cache = dashboard.verificationCache
+    if rosterRevision and cache and cache.rosterRevision == rosterRevision and cache.members == members
+        and cache.connection == connection and cache.progressionMode == progressionMode
+        and cache.usesGuildFound == usesGuildFound and cache.responseRequired == responseRequired then
+        return cache
     end
-    return attention
+
+    cache = {
+        rosterRevision = rosterRevision, members = members, connection = connection,
+        progressionMode = progressionMode, usesGuildFound = usesGuildFound, responseRequired = responseRequired,
+        verificationStates = {}, views = {}, verified = 0, optional = 0, attention = 0, offline = 0,
+    }
+    for _, member in ipairs(members) do
+        local state = getEffectiveVerificationState(member, progressionMode, usesGuildFound, connection)
+        cache.verificationStates[member] = state
+        if state == "verified" then cache.verified = cache.verified + 1
+        elseif state == "optional" then cache.optional = cache.optional + 1
+        elseif state == "offline" or state == "inactive" then cache.offline = cache.offline + 1
+        elseif iRC:IsAttentionVerificationState(state) then cache.attention = cache.attention + 1 end
+    end
+    dashboard.verificationCache = cache
+    return cache
+end
+
+function Dashboard:GetNeedsAttentionCount()
+    if not iRC:IsGuildConnectionActive() then return 0, false end
+    local model = getVerificationModel(self, iRC:GetConnection())
+    return model.attention, model.responseRequired or model.progressionMode ~= "NONE"
 end
 
 local attentionReminderMembers = {}
@@ -1201,10 +1235,10 @@ function Dashboard:Refresh()
             setRow(frame, count, { group.race, group.members .. " / " .. group.averageLevel, group.addonUsers .. " / " .. group.selfFound, classSummary(group.classes) }, ORANGE)
         end
     elseif frame.tab == "Verification" then
-        local members = iRC:GetGuildRosterRows()
-        local rules = iRC:GetConnectionRules() or {}
-        local responseRequired = iRC:IsAddonResponseRequired(connection)
-        local progressionMode = iRC:GetProgressionMode(rules)
+        local verificationCache = getVerificationModel(self, connection)
+        local members = verificationCache.members
+        local responseRequired = verificationCache.responseRequired
+        local progressionMode = verificationCache.progressionMode
         local progressionRulesActive = progressionMode ~= "NONE"
         local attentionRelevant = responseRequired or progressionRulesActive
         if not progressionRulesActive then
@@ -1212,35 +1246,7 @@ function Dashboard:Refresh()
             frame.memberMenu:Hide()
         end
         local usesSelfFound = progressionMode == "SELF_FOUND" or progressionMode == "SELF_FOUND_OR_GUILD_FOUND"
-        local usesGuildFound = progressionMode == "SELF_FOUND_OR_GUILD_FOUND" or progressionMode == "GUILD_FOUND"
-            or (progressionMode == "SELF_FOUND" and iRC:GetMaxLevelProgressionMode(rules) == "GUILD_FOUND")
-        local rosterRevision = iRC.GetGuildRosterRevision and iRC:GetGuildRosterRevision() or 0
-        local verificationCache = frame.verificationCache
-        if not verificationCache or verificationCache.rosterRevision ~= rosterRevision
-            or verificationCache.dataRevision ~= (Dashboard.dataRevision or 0)
-            or verificationCache.connection ~= connection
-            or verificationCache.progressionMode ~= progressionMode
-            or verificationCache.responseRequired ~= responseRequired then
-            verificationCache = {
-                rosterRevision = rosterRevision, dataRevision = Dashboard.dataRevision or 0,
-                connection = connection, progressionMode = progressionMode,
-                responseRequired = responseRequired, members = members,
-                verificationStates = {}, views = {},
-                verified = 0, optional = 0, attention = 0, offline = 0,
-            }
-            for _, member in ipairs(members) do
-                local state = getEffectiveVerificationState(member, progressionMode, usesGuildFound, connection)
-                verificationCache.verificationStates[member] = state
-                if state == "verified" then verificationCache.verified = verificationCache.verified + 1
-                elseif state == "optional" then verificationCache.optional = verificationCache.optional + 1
-                elseif state == "offline" or state == "inactive" then
-                    verificationCache.offline = verificationCache.offline + 1
-                else verificationCache.attention = verificationCache.attention + 1 end
-            end
-            frame.verificationCache = verificationCache
-        else
-            members = verificationCache.members
-        end
+        local usesGuildFound = verificationCache.usesGuildFound
         local verified, optional = verificationCache.verified, verificationCache.optional
         local attention, offline = verificationCache.attention, verificationCache.offline
         local verificationStates = verificationCache.verificationStates
@@ -1384,6 +1390,7 @@ function Dashboard:Refresh()
     frame.scroll:SetVerticalScroll(math.min(frame.scroll:GetVerticalScroll(), math.max(0, count * rowSpacing - frame.scroll:GetHeight())))
     if frame.emptyText then frame.emptyText:SetShown(frame.tab == "Verification" and count == 0) end
     self:RenderVisibleRows()
+    if iRC.MainUI and iRC.MainUI.UpdateVerificationAttention then iRC.MainUI:UpdateVerificationAttention() end
 end
 
 -- Standalone and embedded lifecycle ----------------------------------------
@@ -1467,21 +1474,33 @@ function Dashboard:Toggle()
 end
 
 function Dashboard:InvalidateDataCache()
-    self.dataRevision = (self.dataRevision or 0) + 1
-    if self.frame then self.frame.verificationCache = nil end
+    self.verificationCache = nil
 end
 
 function Dashboard:RefreshIfShown()
     self:InvalidateDataCache()
     self:ScheduleAttentionReminderCheck()
-    if not self.frame or (not self.frame:IsShown() and not self.embedded) or self.pendingRefresh then return end
-    if not C_Timer or not C_Timer.After then self:Refresh(); return end
+    if self.pendingRefresh then return end
+    local main = iRC.MainUI
+    local sidebar = main and main.frame and main.frame.tabs and main.frame.tabs["Verification Management"]
+    local dashboardVisible = self.frame and (self.frame:IsShown() or self.embedded)
+    local sidebarVisible = sidebar and sidebar:IsVisible() and not sidebar.unavailable
+        and iRC:HasGuildPermission("verification")
+    if not dashboardVisible and not sidebarVisible then return end
+
+    local function refresh()
+        self.pendingRefresh = nil
+        if self.frame and (self.frame:IsShown() or self.embedded) then
+            self:Refresh()
+        elseif main and main.UpdateVerificationAttention then
+            main:UpdateVerificationAttention()
+        end
+    end
+    if not C_Timer or not C_Timer.After then refresh(); return end
     local ticket = {}
     self.pendingRefresh = ticket
     C_Timer.After(0.2, function()
-        if Dashboard.pendingRefresh ~= ticket then return end
-        Dashboard.pendingRefresh = nil
-        if Dashboard.frame and (Dashboard.frame:IsShown() or Dashboard.embedded) then Dashboard:Refresh() end
+        if self.pendingRefresh == ticket then refresh() end
     end)
 end
 
