@@ -3,7 +3,8 @@ local iRC = private and private.iRC
 if not iRC or not iRC:IsForeverClient() then return end
 
 -- Newer Forever builds obfuscate the realm field of NPC GUIDs. Nearby NPCs
--- can still establish a local reading, but only a shard event confirms a move.
+-- can still establish a local reading from one fresh GUID, but only a shard
+-- event confirms a move.
 local realmFieldsObscured = (tonumber(iRC.GameBuild) or math.huge) >= 71037
 local SAMPLE_LIFETIME, MAX_SAMPLES = 8, 8
 local LABEL_LIFETIME = 3600
@@ -64,7 +65,6 @@ function reader:Observe(mapId, guid, realm, now, worldReference, layerSwapId)
     if not realmFieldsObscured and realm <= 0 then return false end
 
     local key = realmFieldsObscured and 0 or realm
-    local votes = 1
     for index = #self.samples, 1, -1 do
         local sample = self.samples[index]
         if now - sample.at > SAMPLE_LIFETIME then
@@ -74,14 +74,10 @@ function reader:Observe(mapId, guid, realm, now, worldReference, layerSwapId)
         end
     end
     if #self.samples >= MAX_SAMPLES then table.remove(self.samples, 1) end
-    for _, sample in ipairs(self.samples) do
-        if sample.key == key then votes = votes + 1 end
-    end
     self.samples[#self.samples + 1] = {
         guid = guid, key = key, at = now, worldReference = worldReference, layerSwapId = layerSwapId,
     }
 
-    if votes < (self.reading and 3 or 2) then return false end
     local entry = numberEntry(self, mapId, realmFieldsObscured and {} or realm, now)
     -- References are local observations. Keep the samples together even if
     -- their public GUID fields differ on the same layer.

@@ -465,8 +465,8 @@ function Announcements:CheckProfessionMilestones(skills, names)
         math.floor((tonumber(rules and rules.guildProfessionAnnouncementSkill) or 300) / 75) * 75))
     iRCCharDB.guildProfessionAnnouncementsSent = iRCCharDB.guildProfessionAnnouncementsSent or {}
     local sentAny = false
-    for professionID, rank in pairs(skills) do
-        professionID, rank = tonumber(professionID), math.floor(tonumber(rank) or 0)
+    for rawID, rawRank in pairs(skills) do
+        local professionID, rank = tonumber(rawID), math.floor(tonumber(rawRank) or 0)
         local previous = tonumber(observed[professionID])
         local primary = professionID and professionID ~= 185 and professionID ~= 356 and professionID ~= 129
         if primary and previous then
@@ -487,7 +487,7 @@ function Announcements:CheckProfessionMilestones(skills, names)
                 end
             end
         end
-        observed[professionID] = rank
+        if professionID then observed[professionID] = rank end
     end
     return sentAny
 end

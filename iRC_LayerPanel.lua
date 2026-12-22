@@ -70,18 +70,25 @@ local function savedTimestamp(value)
     end
 end
 
-local function zoneSwapCooldown(version, mapID)
+local function zoneSwapQuota(version, mapID)
     -- This record belongs to LayerSwap. Read only the layout verified for
     -- 1.14.83 and let newer builds handle their own cooldowns.
-    if version ~= "1.14.83" or not mapID then return nil end
+    if version ~= "1.14.83" or not savedTimestamp(mapID) then return nil end
     local db = savedTable(_G.LayerSwapDB)
-    local limit = db and savedTable(db.limit)
-    local zones = limit and savedTable(limit.zones)
-    local record = zones and savedTable(zones[tostring(mapID)])
-    if not record then return nil end
+    if not db or iRC:IsSecretValue(db.limit) then return nil end
+    if db.limit == nil then return ZONE_SWAP_LIMIT end
+    local limit = savedTable(db.limit)
+    if not limit or iRC:IsSecretValue(limit.who) or type(limit.who) ~= "string" then return nil end
 
     local player = iRC:NormalizeName(readValue(iRC.GetPlayerName, iRC))
     if player == "" or player ~= iRC:NormalizeName(limit.who) then return nil end
+    local zones = savedTable(limit.zones)
+    if not zones then return nil end
+    local key = tostring(mapID)
+    if iRC:IsSecretValue(zones[key]) then return nil end
+    if zones[key] == nil then return ZONE_SWAP_LIMIT end
+    local record = savedTable(zones[key])
+    if not record then return nil end
     local now = time()
     local start = savedTimestamp(record.start)
     local moves = savedTable(record.moves)
@@ -89,18 +96,32 @@ local function zoneSwapCooldown(version, mapID)
     local hold = savedTimestamp(record.hold)
     if hold and hold > now and hold - now <= ZONE_SWAP_WINDOW
         and not iRC:HasSecretValues(record.unsure, record.maybe) and not record.unsure and not record.maybe then
-        return math.ceil(hold - now)
+        return 0, math.ceil(hold - now)
     end
 
-    if now - start >= ZONE_SWAP_WINDOW then return nil end
+    if now - start >= ZONE_SWAP_WINDOW then return ZONE_SWAP_LIMIT end
     local used = 0
     for _, value in ipairs(moves) do
         local movedAt = savedTimestamp(value)
         if movedAt and movedAt >= start and movedAt <= now then
             used = used + 1
-            if used == ZONE_SWAP_LIMIT then return math.ceil(start + ZONE_SWAP_WINDOW - now) end
+            if used == ZONE_SWAP_LIMIT then break end
         end
     end
+    return ZONE_SWAP_LIMIT - used, used > 0 and math.ceil(start + ZONE_SWAP_WINDOW - now) or nil
+end
+
+local function zoneSwapCooldown(version, mapID)
+    local remaining, seconds = zoneSwapQuota(version, mapID)
+    if remaining == 0 then return seconds end
+end
+
+function panel:GetSwapQuota(mapID)
+    if not isLayerSwapLoaded() then return nil end
+    local version = readValue(C_AddOns.GetAddOnMetadata, "LayerSwap", "Version")
+    if version ~= "1.14.83" then return nil end
+    local remaining, seconds = zoneSwapQuota(version, mapID)
+    return remaining, seconds, ZONE_SWAP_LIMIT
 end
 
 local function formatSwapCooldown(seconds)

@@ -2496,8 +2496,7 @@ for _, addon in ipairs(companionAddons) do
     addon.installedFrame:SetAllPoints(addon.content)
     addon.installedFrame:Hide()
     do
-        local y = -12
-        _, y = CreateSectionHeader(addon.installedFrame, iRC.Colors.iRC .. addon.name .. iRC.Colors.Reset, y)
+        local _, y = CreateSectionHeader(addon.installedFrame, iRC.Colors.iRC .. addon.name .. iRC.Colors.Reset, -12)
         _, y = CreateInfoText(addon.installedFrame, iRC.Colors.iRC .. addon.name .. iRC.Colors.Reset .. " is installed. Open its settings to configure the addon.", y, "GameFontHighlight")
         _, y = CreateSettingsButton(addon.installedFrame, addon.button, 180, y - 6, function()
             local frame = companion.getFrame()
@@ -2515,8 +2514,7 @@ for _, addon in ipairs(companionAddons) do
     addon.promoFrame:SetAllPoints(addon.content)
     addon.promoFrame:Hide()
     do
-        local y = -12
-        _, y = CreateSectionHeader(addon.promoFrame, iRC.Colors.iRC .. addon.name .. iRC.Colors.Reset, y)
+        local _, y = CreateSectionHeader(addon.promoFrame, iRC.Colors.iRC .. addon.name .. iRC.Colors.Reset, -12)
         _, y = CreateInfoText(addon.promoFrame, addon.description, y, "GameFontHighlight")
         _, y = CreateInfoText(addon.promoFrame, "Available on CurseForge: " .. addon.link, y - 4, "GameFontDisableSmall")
         addon.content:SetHeight(math.abs(y) + 20)

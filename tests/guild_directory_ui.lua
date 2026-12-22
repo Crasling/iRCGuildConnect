@@ -44,7 +44,12 @@ function methods:GetStringHeight()
 end
 function methods:SetWordWrap(value) self.wordWrap = value end
 function methods:CreateFontString(_, _, template) return widget("FontString", self, template) end
-function methods:CreateTexture() return widget("Texture", self) end
+function methods:CreateTexture(_, layer)
+    local texture = widget("Texture", self)
+    texture.layer = layer
+    return texture
+end
+function methods:SetColorTexture(...) self.colorTexture = { ... } end
 function methods:CreateLine() return widget("Line", self) end
 function methods:CreateAnimationGroup() return widget("AnimationGroup", self) end
 function methods:CreateAnimation() return widget("Animation", self) end
@@ -401,6 +406,15 @@ assert(raidText:find("Onyxia's Lair: Cleared (1/1)", 1, true)
 assert(raidRichText:find("|cFF00FF00Cleared (1/1)|r", 1, true)
     and raidRichText:find("|cFFFFFF00Cleared (13/13)|r", 1, true),
     "full guild clears are green and half-team clears remain yellow")
+local barrow = raidPreview.progress.PVE.raids[3]
+barrow.bossesFull, barrow.bossesHalf, barrow.bossesTotal = 1, 2, 8
+render.set(card, raidPreview, true, "PVE")
+assert(card.progressText:GetText():find("Barrow Deeps: |cFFFFFF00In progress (2/8)|r", 1, true),
+    "partial raids display the actual number of bosses with guild credit")
+barrow.bossesFull = 2
+render.set(card, raidPreview, true, "PVE")
+assert(card.progressText:GetText():find("Barrow Deeps: |cFF00FF00In progress (2/8)|r", 1, true),
+    "bosses with a full team of guild members use green")
 addon.Colors.Green, addon.Colors.Yellow, addon.Colors.Gray, addon.Colors.Reset = nil, nil, nil, nil
 render.set(card, live, false)
 assert(not card.classBar:IsVisible() and not visibleText(card):find("Saved Contact", 1, true), "collapsing hides expanded children")
@@ -442,6 +456,8 @@ do
     }
     addon.Progress = {
         GetReports = function() return reports end,
+        GetReportedChallenges = function(_, report, bucket) return report and report[bucket] end,
+        GetReportedPVPRank = function(_, report) return report and report.pvpRank end,
         GetPVPRankTitle = function(_, rank) if rank > 0 then return "Title " .. rank end end,
     }
     local frame = {
@@ -490,6 +506,24 @@ do
     assert(next(podium.events) == nil, "hidden podiums stop listening for portrait events")
     assert(frame.progressRows[1].name:GetText() == "Challenge 1" and frame.progressRows[1].icon.texture == 1001,
         "the detail list shows the achievement's name and icon")
+
+    local oldPVE = reports["first main"].PVE
+    reports["first main"].PVE = { { id = 62035, earned = false } }
+    function addon.Progress:GetRaidBossProgress(_, id)
+        if id ~= 62035 then return end
+        return { { name = "Chillhowl", earned = true }, { name = "Elder Tangleclaw", earned = false },
+            { name = "Amethrax", earned = true }, { name = "Sonya Darkhallow", earned = false },
+            { name = "Well of Sorrow", earned = false }, { name = "Khalith the Dreadspinner", earned = false },
+            { name = "Del'lynar Songwood", earned = false }, { name = "Ravus and Darlissa", earned = false } }
+    end
+    function addon.Progress:CountRaidBosses() return 2, 8 end
+    render.progress(frame)
+    assert(frame.contentSubtitle:GetText() == "2/8 bosses" and #frame.progressEntries == 9
+        and frame.progressEntries[1].status == "2/8 bosses"
+        and frame.progressEntries[2].status == "Defeated" and frame.progressEntries[3].status == "Unconfirmed",
+        "a character's raid detail shows individual confirmed bosses and the partial clear count")
+    reports["first main"].PVE = oldPVE
+    addon.Progress.GetRaidBossProgress, addon.Progress.CountRaidBosses = nil, nil
 
     frame.progressSelectedName, frame.progressBucket = nil, "PVP"
     render.progress(frame)
@@ -803,6 +837,12 @@ do
             local top = child.points[1][5]
             local bottom = top - child:GetHeight()
             assert(top <= lastBottom and -bottom < menu:GetHeight(), "visible action rows fit without overlap")
+            for _, region in ipairs(child.children) do
+                if region.kind == "Texture" and region.layer == "HIGHLIGHT" then
+                    assert(region.colorTexture[4] > 0 and region.colorTexture[4] <= 0.15,
+                        "hover highlights keep the member menu action text visible")
+                end
+            end
             lastBottom = bottom
         end
     end

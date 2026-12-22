@@ -1227,7 +1227,7 @@ local function createGuildMemberMenu(parent, showProfile, assignAltPopup)
         button.available, button.nested = true, nested
         local hover = button:CreateTexture(nil, "HIGHLIGHT")
         hover:SetAllPoints(button)
-        hover:SetColorTexture(unpack(PALETTE.selected))
+        hover:SetColorTexture(1, 0.78, 0.48, 0.08)
         button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         button.text:SetPoint("LEFT", nested and 15 or 8, 0)
         button.text:SetPoint("RIGHT", -20, 0)
@@ -6151,7 +6151,7 @@ local function updateProgress(frame)
     for _, section in pairs(frame.factionSections or {}) do section:Hide() end
     if selected then
         local report = reports[iRC:NormalizeName(selected)]
-        local challenges = report and report[bucket]
+        local challenges = progress and progress:GetReportedChallenges(report, bucket)
         local earnedCount = 0
         for _, challenge in ipairs(challenges or {}) do
             local ok, _, name, _, _, _, _, _, _, _, icon = pcall(GetAchievementInfo, challenge.id)
@@ -6159,21 +6159,48 @@ local function updateProgress(frame)
             if not ok or iRC:IsSecretValue(icon) then icon = nil end
             local earned = challenge.earned == true
             if earned then earnedCount = earnedCount + 1 end
-            entries[#entries + 1] = {
+            local row = {
                 kind = "challenge", label = name or iRC:Text("PROGRESS_UNKNOWN_CHALLENGE", challenge.id),
                 icon = icon, earned = earned,
                 status = iRC:Text(earned and "PROGRESS_EARNED_HERE" or "PROGRESS_NOT_EARNED_HERE"),
             }
+            if bucket == "PVE" and progress.GetRaidBossProgress then
+                local bosses = progress:GetRaidBossProgress(report, challenge.id)
+                if bosses then
+                    local defeated = 0
+                    row.bossRows = {}
+                    for _, boss in ipairs(bosses) do
+                        if boss.earned then defeated = defeated + 1 end
+                        row.bossRows[#row.bossRows + 1] = { kind = "boss", label = "    " .. boss.name,
+                            earned = boss.earned, icon = icon,
+                            status = iRC:Text(boss.earned and "PROGRESS_BOSS_DEFEATED" or "PROGRESS_BOSS_UNCONFIRMED") }
+                    end
+                    row.status = iRC:Text("PROGRESS_BOSS_COUNT", defeated, #bosses)
+                    row.earned = defeated > 0
+                end
+            end
+            entries[#entries + 1] = row
         end
         table.sort(entries, function(a, b)
             if a.earned ~= b.earned then return a.earned end
             return a.label < b.label
         end)
         frame.contentTitle:SetText(iRC:Text("PROGRESS_TITLE", iRC:FormatPlayerName(selected), categoryName))
-        local rankTitle = bucket == "PVP" and report and report.pvpRank ~= nil
-            and (progress:GetPVPRankTitle(report.pvpRank, faction) or iRC:Text("PROGRESS_NO_TITLE"))
+        local rank = bucket == "PVP" and progress and progress:GetReportedPVPRank(report) or nil
+        local rankTitle = rank ~= nil
+            and (progress:GetPVPRankTitle(rank, faction) or iRC:Text("PROGRESS_NO_TITLE"))
         local subtitle = #entries > 0 and iRC:Text("PROGRESS_EARNED_COUNT", earnedCount, #entries)
             or iRC:Text("PROGRESS_NO_CHALLENGE_REPORT")
+        if bucket == "PVE" and progress and progress.CountRaidBosses then
+            local defeated, total = progress:CountRaidBosses(report)
+            if total then subtitle = iRC:Text("PROGRESS_BOSS_COUNT", defeated, total) end
+            local expanded = {}
+            for _, row in ipairs(entries) do
+                expanded[#expanded + 1] = row
+                for _, boss in ipairs(row.bossRows or {}) do expanded[#expanded + 1] = boss end
+            end
+            entries = expanded
+        end
         frame.contentSubtitle:SetText(rankTitle and (rankTitle .. "  ·  " .. subtitle) or subtitle)
     else
         local seen, reported = {}, 0
@@ -6182,16 +6209,23 @@ local function updateProgress(frame)
             if key ~= "" and not seen[key] then
                 seen[key] = true
                 local report = reports[key]
-                local challenges = report and report[bucket] or {}
+                local challenges = progress and progress:GetReportedChallenges(report, bucket) or {}
                 local earnedCount = 0
                 for _, challenge in ipairs(challenges) do
                     if challenge.earned then earnedCount = earnedCount + 1 end
                 end
-                local rank = bucket == "PVP" and report and report.pvpRank or nil
+                local rank = bucket == "PVP" and progress and progress:GetReportedPVPRank(report) or nil
                 local known = #challenges > 0 or rank ~= nil
                 if known then reported = reported + 1 end
                 local rankTitle = rank and progress:GetPVPRankTitle(rank, faction)
                 local challengeCount = #challenges > 0 and iRC:Text("PROGRESS_EARNED_COUNT", earnedCount, #challenges)
+                if bucket == "PVE" and progress and progress.CountRaidBosses then
+                    local defeated, total = progress:CountRaidBosses(report)
+                    if total then
+                        challengeCount = iRC:Text("PROGRESS_BOSS_COUNT", defeated, total)
+                        earnedCount = defeated
+                    end
+                end
                 local class = not iRC:IsSecretValue(member.classFile) and member.classFile or nil
                 local race = not iRC:IsSecretValue(member.race) and member.race or nil
                 local guid = not iRC:IsSecretValue(member.guid) and type(member.guid) == "string" and member.guid ~= "" and member.guid or nil
@@ -7840,7 +7874,6 @@ local function measureGuildText(text, width, fontObject)
     return math.max(14, measure:GetStringHeight())
 end
 
--- Legacy reports a full-clear challenge for each raid, not individual boss kills.
 local RAID_PROGRESS_INFO = {
     [62035] = { name = "Barrow Deeps", bosses = 8 },
     [62034] = { name = "Hyjal Summit", bosses = 13 },
@@ -7858,6 +7891,13 @@ local function guildProgressText(group)
             local color = raid.state == "CLEARED" and iRC.Colors.Green
                 or raid.state == "YELLOW" and iRC.Colors.Yellow or iRC.Colors.Gray
             local state = raid.state == "NONE" and "Not cleared" or "Cleared"
+            if raid.bossesTotal then
+                bosses = raid.bossesTotal
+                clearedBosses = raid.bossesHalf
+                state = clearedBosses == bosses and "Cleared" or clearedBosses > 0 and "In progress" or "Not cleared"
+                color = clearedBosses == 0 and iRC.Colors.Gray
+                    or raid.bossesFull == clearedBosses and iRC.Colors.Green or iRC.Colors.Yellow
+            end
             lines[#lines + 1] = (info and info.name or "Raid") .. ": "
                 .. color .. state .. " (" .. clearedBosses .. "/" .. bosses .. ")" .. iRC.Colors.Reset
         end
@@ -7872,11 +7912,11 @@ local function guildProgressText(group)
             .. (pvp.highestRank > 0 and " (Rank " .. pvp.highestRank .. ")" or "")
             .. "  |  Guild score: " .. pvp.score
         lines[#lines + 1] = "Score adds each member's highest rank once."
-        if pvp.total > 0 then
-            lines[#lines + 1] = "Legacy challenges: " .. pvp.completed .. "/" .. pvp.total
-        end
     else
         lines[#lines + 1] = iRC.Colors.Gray .. "PvP: No rank reported." .. iRC.Colors.Reset
+    end
+    if pvp and pvp.total > 0 then
+        lines[#lines + 1] = "Legacy challenges: " .. pvp.completed .. "/" .. pvp.total
     end
     return table.concat(lines, "\n")
 end

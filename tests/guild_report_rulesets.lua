@@ -87,6 +87,8 @@ local function client(name, pvp, rp, hardcore)
     assert(loadfile("iRC_RaceGrid.lua", "t", env))("iRC", private)
     addon.Progress = { GetRaidSize = function(_, id)
         return ({ [684] = 40, [62034] = 20, [62035] = 10 })[id]
+    end, GetRaidBossCount = function(_, id)
+        return ({ [684] = 1, [62034] = 13, [62035] = 8 })[id]
     end }
     state.frame, state.grid = frames[#frames], addon.RaceGrid
     function state.grid:BuildOwnGuildReports() return {} end
@@ -117,7 +119,8 @@ assert(#pvp.addon:GetGlobalRaceOverview() == 0 and pvp.env.iRCDB.globalRaceGrid.
     "unlabelled old reports are preserved without assigning mixed data to a ruleset")
 pve.report, pvp.report = report(pve, "PvE Guild"), report(pvp, "PvP Guild")
 pvp.report.progress = { PVE = { completed = 0, total = 3, raids = {
-    { id = 684, count = 0 }, { id = 62034, count = 0 }, { id = 62035, count = 5 },
+    { id = 684, count = 0 }, { id = 62034, count = 0, bossesFull = 1, bossesHalf = 3, bossesTotal = 13 },
+    { id = 62035, count = 5, bossesFull = 2, bossesHalf = 8, bossesTotal = 8 },
 } }, PVP = { completed = 2, total = 12, highestRank = 8, score = 27 } }
 pvp.report.races = { HUMAN = 3, SKYBORNE = 2, UNKNOWN = 1 }
 assert(pve.grid:BroadcastReport(true)); advance(2)
@@ -126,6 +129,8 @@ assert(pvp.grid:BroadcastReport(true)); advance(2)
 assert(findGuild(same, "PvP Guild").races.HUMAN == 3,
     "public guild reports include race counts in the expanded preview")
 assert(findGuild(same, "PvP Guild").progress.PVE.raids[3].state == "YELLOW"
+    and findGuild(same, "PvP Guild").progress.PVE.raids[2].bossesHalf == 3
+    and findGuild(same, "PvP Guild").progress.PVE.raids[3].bossesFull == 2
     and findGuild(same, "PvP Guild").progress.PVP.completed == 2
     and findGuild(same, "PvP Guild").progress.PVP.highestRank == 8
     and findGuild(same, "PvP Guild").progress.PVP.score == 27,
@@ -144,6 +149,9 @@ assert(findGuild(same, "PvP Guild").races.SKYBORNE == 2,
     "cached guild previews retain the optional race breakdown")
 assert(findGuild(same, "PvP Guild").progress.PVE.raids[3].count == 5,
     "cached guild reports retain raid member counts")
+assert(findGuild(same, "PvP Guild").progress.PVE.raids[2].bossesTotal == 13
+    and findGuild(same, "PvP Guild").progress.PVE.raids[2].bossesHalf == 3,
+    "cached guild reports retain partial boss progress")
 assert(#pve.addon:GetGlobalRaceOverview() == 2, "public cache discovery keeps existing reports")
 local function upvalue(callback, wanted)
     for index = 1, 100 do

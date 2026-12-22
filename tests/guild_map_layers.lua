@@ -307,41 +307,42 @@ fire("PLAYER_LOGIN")
 fire("ADDON_LOADED", addon.Name)
 fire("PLAYER_ENTERING_WORLD")
 assert(panel.value.text == "Detecting layer" and panel.value.fontSize == 14,
-    "login shows a compact status until NPCs confirm a layer")
+    "login shows a compact status until an NPC confirms a layer")
 advance(1.3)
 assert(panel.shown and panel.value.text == "Detecting layer")
-guids.target = "Creature-0-9321-1-8001-100-1"
-guids.mouseover = guids.target
-fire("PLAYER_TARGET_CHANGED")
-fire("UPDATE_MOUSEOVER_UNIT")
-assert(panel.value.text == "Detecting layer", "one NPC cannot confirm a reading by appearing on two unit tokens")
 guids.mouseover = secretValue
 fire("UPDATE_MOUSEOVER_UNIT")
 guids.softfriend = "Player-0-123"
 fire("PLAYER_SOFT_FRIEND_CHANGED")
-guids.softfriend = "Creature-0-2326-1-8002-100-2"
+guids.softfriend = "Creature-0-9321-1-8001-100-1"
 otherZoneUnit = "softfriend"
 fire("PLAYER_SOFT_FRIEND_CHANGED")
 assert(panel.value.text == "Detecting layer", "secret, player, and neighboring zone GUIDs provide no evidence")
 otherZoneUnit = nil
+function UnitPlayerControlled() return true end
 fire("PLAYER_SOFT_FRIEND_CHANGED")
-assert(panel.value.text == "Current layer", "the first confirmed reading is current without a shard move")
+assert(panel.value.text == "Detecting layer", "a player-controlled NPC cannot establish the layer")
+function UnitPlayerControlled() return false end
+fire("PLAYER_SOFT_FRIEND_CHANGED")
+assert(panel.value.text == "Current layer", "one valid NPC establishes the current layer")
+guids.target = guids.softfriend
+guids.mouseover = guids.target
 assert(not map:GetLocalLayer() and not map:BroadcastLocalLayer(true),
     "local readings remain separate from shareable world references")
 readsBefore, requestsBefore, broadcastsBefore = guidReads, #requests, #broadcasts
 fire("PLAYER_TARGET_CHANGED")
+fire("UPDATE_MOUSEOVER_UNIT")
 assert(guidReads == readsBefore, "established readings stop querying GUIDs until context changes")
 
 fire("SHARD_TRANSFER")
 fire("PLAYER_ENTERING_WORLD")
-assert(panel.value.text == "Detecting layer", "a transfer waits for fresh NPCs")
+assert(panel.value.text == "Detecting layer", "a transfer waits for a fresh NPC")
 advance(3.3)
 assert(panel.value.text == "Detecting layer", "pre-transfer NPCs cannot confirm the new reading")
-guids.softfriend = "Creature-0-9321-1-8003-100-3"
-guids.nameplate1 = "Vehicle-0-4312-1-8004-100-4"
+guids.nameplate1 = "Vehicle-0-9321-1-8003-100-3"
 C_NamePlate = { GetNamePlates = function() return {{ namePlateUnitToken = "nameplate1" }} end }
 assert(map:RefreshLocalLayerEvidence() and panel.value.text == "Layer changed",
-    "a fresh soft target and nameplate confirm the post-transfer reading")
+    "one fresh nameplate confirms the post-transfer reading")
 advance(4.9)
 assert(panel.value.text == "Layer changed", "the status stays for five seconds after confirmation")
 advance(0.15)
@@ -376,8 +377,8 @@ function addon:Print(message) report[#report + 1] = message end
 SlashCmdList.IRC("layers")
 addon.Print = originalPrint
 assert(report[1] == addon.L.LAYER_WORLD_REFERENCES_ZONE
-    and report[2] == "Layer 1 - 2326-1-1415 [LayerSwap 2326-8002], 9321-1-1415 [LayerSwap 9321-8001] (possible match with Layer 2)"
-    and report[3] == "Layer 2 - 4312-1-1415 [LayerSwap 4312-8004], 9321-1-1415 [LayerSwap 9321-8003] (possible match with Layer 1)"
+    and report[2] == "Layer 1 - 9321-1-1415 [LayerSwap 9321-8001] (possible match with Layer 2)"
+    and report[3] == "Layer 2 - 9321-1-1415 [LayerSwap 9321-8003] (possible match with Layer 1)"
     and report[4] == addon.L.LAYER_WORLD_REFERENCE_LIMIT and #report == 4,
     "the layers command shows both references from each NPC and explains possible matches")
 local function clickSwap()
@@ -397,7 +398,7 @@ GameTooltip = {
 panel.scripts.OnEnter(panel)
 clickSwap()
 assert(tooltipLines[addon.L.LAYER_SWAP_REQUIRES_ADDON] and not tooltipLines[addon.L.LAYER_SWAP_CLICK]
-    and not tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC] and #swapActions == 0,
+    and not tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC] and #swapActions == 0 and not panel.swapQuota.shown,
     "without LayerSwap, the tooltip shows only the swap requirement and clicking does nothing")
 layerSwapLoaded, layerSwapVersion = true, "1.11"
 clickSwap()
@@ -412,8 +413,8 @@ assert(tooltipLines[addon.L.LAYER_SWAP_CLICK] and not tooltipLines[addon.L.LAYER
     and table.concat(swapActions, ",") == "swap",
     "a compatible loaded addon offers the quiet swap command only")
 assert(tooltipLines[addon.L.LAYER_LOCAL_READING_DESC] < tooltipLines[addon.L.LAYER_SWAP_TOOLTIP_HEADER]
-    and tooltipLines[addon.L.LAYER_WORLD_DATA_HEADER] < tooltipLines["4312-1-1415, 9321-1-1415"]
-    and tooltipLines["4312-1-1415, 9321-1-1415"] < tooltipLines[addon.L.LAYER_WORLD_COMPARE_COMMAND]
+    and tooltipLines[addon.L.LAYER_WORLD_DATA_HEADER] < tooltipLines["9321-1-1415"]
+    and tooltipLines["9321-1-1415"] < tooltipLines[addon.L.LAYER_WORLD_COMPARE_COMMAND]
     and tooltipLines[addon.L.LAYER_SWAP_TOOLTIP_HEADER] < tooltipLines[addon.L.LAYER_SWAP_CLICK]
     and tooltipLines[addon.L.LAYER_SWAP_CLICK] < tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC]
     and tooltipLines[addon.L.LAYER_SWAP_AUTOMATION_DESC] < tooltipLines[addon.L.LAYER_LOCAL_COMPARE_HEADER]
@@ -421,7 +422,7 @@ assert(tooltipLines[addon.L.LAYER_LOCAL_READING_DESC] < tooltipLines[addon.L.LAY
     and tooltipLines[addon.L.LAYER_PANEL_CONTROLS_HEADER] < tooltipLines[addon.L.LAYER_PANEL_VISIBILITY],
     "the tooltip groups swap, matching, and panel controls below the current reading")
 local zoneRecord = { start = time() - 747, moves = {} }
-for index = 1, 10 do zoneRecord.moves[index] = zoneRecord.start + index - 1 end
+for index = 1, 7 do zoneRecord.moves[index] = zoneRecord.start + index - 1 end
 LayerSwapDB = { limit = { who = addon:GetPlayerName(), zones = { [tostring(worldMap)] = zoneRecord } } }
 local ticker
 C_Timer.NewTicker = function(delay, callback)
@@ -429,33 +430,65 @@ C_Timer.NewTicker = function(delay, callback)
     ticker = { run = callback, Cancel = function(self) self.cancelled = true end }
     return ticker
 end
-GameTooltip.IsOwned = function(_, owner) return owner == panel end
+local tooltipOwned = true
+GameTooltip.IsOwned = function(_, owner) return tooltipOwned and owner == panel end
 function panel:IsShown() return self.shown end
 panel.scripts.OnEnter(panel)
-assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 33)]
+assert(panel.swapQuota.shown and panel.swapQuota.text == addon.L.LAYER_SWAP_QUOTA_TIMER:format(3, 10, 47, 33)
+    and tooltipLines[addon.L.LAYER_SWAP_QUOTA_RESET:format(47, 33)],
+    "partial usage shows the available swaps and reset")
+tooltipOwned = false
+advance(1)
+ticker.run()
+assert(panel.swapQuota.text == addon.L.LAYER_SWAP_QUOTA_TIMER:format(3, 10, 47, 32),
+    "the panel countdown runs without hovering")
+for index = 8, 10 do zoneRecord.moves[index] = time() end
+ticker.run()
+assert(panel.swapQuota.text == addon.L.LAYER_SWAP_QUOTA_TIMER:format(0, 10, 47, 32),
+    "new recorded swaps immediately reduce the available count")
+tooltipOwned = true
+panel.scripts.OnEnter(panel)
+assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 32)]
     and not tooltipLines[addon.L.LAYER_SWAP_CLICK], "the tooltip shows the current zone's recorded cooldown")
 clickSwap()
 assert(#swapActions == 1, "an exhausted zone does not send another LayerSwap request")
 advance(1)
 ticker.run()
-assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 32)], "the countdown updates while hovering")
+assert(tooltipLines[addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(47, 31)], "the countdown updates while hovering")
 local compatible, otherZoneCooldown = addon.LayerPanelActions:GetSwapAvailability(worldMap + 1)
 assert(compatible and not otherZoneCooldown, "another zone has its own swap limit")
+local otherQuota, otherReset = addon.LayerPanelActions:GetSwapQuota(worldMap + 1)
+assert(otherQuota == 10 and not otherReset, "unused zones have all ten swaps available")
 layerSwapVersion = "1.14.84"
 assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == nil,
     "an unverified LayerSwap version keeps control of its cooldown")
+assert(addon.LayerPanelActions:GetSwapQuota(worldMap) == nil,
+    "an unverified version cannot provide the verified quota")
 layerSwapVersion = "1.14.83"
 zoneRecord.start = time() - 3599
 advance(1)
 ticker.run()
-assert(ticker.cancelled and tooltipLines[addon.L.LAYER_SWAP_CLICK], "after the cooldown the swap action returns")
+assert(not ticker.cancelled and tooltipLines[addon.L.LAYER_SWAP_CLICK]
+    and panel.swapQuota.text == addon.L.LAYER_SWAP_QUOTA:format(10, 10),
+    "after the cooldown all ten swaps return and the panel continues monitoring")
 zoneRecord.hold = time() + 135
 assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == addon.L.LAYER_SWAP_ZONE_COOLDOWN:format(2, 15),
     "a confirmed LayerSwap hold also shows its remaining time")
+ticker.run()
+assert(panel.swapQuota.text == addon.L.LAYER_SWAP_QUOTA_TIMER:format(0, 10, 2, 15),
+    "a confirmed hold supplies the panel countdown")
 zoneRecord.unsure = true
 assert(select(2, addon.LayerPanelActions:GetSwapAvailability(worldMap)) == nil,
     "an uncertain LayerSwap hold does not block requests")
+local oldTicker = ticker
+map:SetLayerPanelShown(false)
+assert(oldTicker.cancelled, "hiding the panel stops its quota ticker")
+map:SetLayerPanelShown(true)
+assert(ticker ~= oldTicker and not ticker.cancelled, "showing the panel restarts the quota ticker")
 LayerSwapDB, C_Timer.NewTicker = nil, nil
+map:SetLayerPanelShown(false)
+map:SetLayerPanelShown(true)
+assert(not panel.swapQuota.shown, "the panel hides the quota while its saved data is unavailable")
 GameTooltip = nil
 panel.scripts.OnMouseDown(panel, "LeftButton")
 panel.scripts.OnDragStart(panel)
@@ -524,8 +557,7 @@ lateMapReader:Reset(nil, now, "world")
 lateMapReader:Reset(nil, now, "transfer")
 lateMapReader:Reset(1416, now + 2, "zone")
 assert(lateMapReader:GetStatus(1416, now + 2) == "transfer", "a delayed player map does not discard the transfer")
-assert(not lateMapReader:Observe(1416, "late1", 1, now + 4))
-assert(lateMapReader:Observe(1416, "late2", 2, now + 4) and lateMapReader:GetStatus(1416, now + 4) == "new")
+assert(lateMapReader:Observe(1416, "late1", 1, now + 4) and lateMapReader:GetStatus(1416, now + 4) == "new")
 
 partySize = 0
 assert(map:RefreshLayerGroup())
@@ -586,8 +618,7 @@ advance(30)
 guids = {}
 fire("SHARD_TRANSFER")
 advance(3.2)
-assert(not lateMapReader:Observe(worldMap, "afterMove1", 1, now))
-assert(lateMapReader:Observe(worldMap, "afterMove2", 2, now))
+assert(lateMapReader:Observe(worldMap, "afterMove1", 1, now))
 visibleUnit = "target"
 fire("PLAYER_TARGET_CHANGED")
 checkID = tonumber(mapPackets[#mapPackets]:match("^SHARD_CHECK_REQUEST\t%d+\t(%d+)"))
@@ -603,24 +634,22 @@ addon.GameBuild = "70959"
 assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
 local reader = addon.LocalLayerReader
 reader:Reset(1415, 0, "world")
-assert(not reader:Observe(1415, "a", 9, 1, "9-1-1415", "9-8002"))
+assert(reader:Observe(1415, "a", 9, 1, "9-1-1415", "9-8002"))
 assert(not reader:Observe(1415, "a", 9, 2))
-assert(reader:Observe(1415, "b", 9, 2, "9-1-1415", "9-8001"))
+assert(not reader:Observe(1415, "b", 9, 2, "9-1-1415", "9-8001"))
 local status, number = reader:GetStatus(1415, 2)
-assert(status == "current" and number == 1, "older readable builds assign a local number once two NPCs agree")
+assert(status == "current" and number == 1, "older readable builds assign a local number from one NPC")
 local pairedReferences = reader:GetLayerReferenceRows(1415, 2)[1].references
 assert(#pairedReferences == 1 and pairedReferences[1].world == "9-1-1415"
     and table.concat(pairedReferences[1].layerSwapIds, ", ") == "9-8001, 9-8002",
     "multiple LayerSwap IDs are grouped under their shared world reference")
 reader:Reset(1415, 3, "transfer")
 assert(not reader:Observe(1415, "b", 9, 6), "old NPC evidence is ignored during a move")
-assert(not reader:Observe(1415, "c", 20, 6))
-assert(reader:Observe(1415, "d", 20, 6))
+assert(reader:Observe(1415, "c", 20, 6))
 assert(select(2, reader:GetStatus(1415, 6)) == 2, "a different readable reference receives the next local number")
 assert(reader:GetStatus(1415, 11) == "current", "the changed status expires five seconds after the fresh reading")
 reader:Reset(1416, 8, "zone")
-assert(not reader:Observe(1416, "e", 20, 9))
-assert(reader:Observe(1416, "f", 20, 9))
+assert(reader:Observe(1416, "e", 20, 9))
 assert(select(2, reader:GetStatus(1416, 9)) == 1, "local numbers are scoped to the zone")
 print("PASS: Forever reads layer changes, delegates swaps, and matches layer numbers with visible iRC peers")
 

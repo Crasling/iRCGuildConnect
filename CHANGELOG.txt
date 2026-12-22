@@ -2,6 +2,11 @@
 iRC - Changelog
 ================================================================================
 
+v0.8.2 - Layer Swap Countdown
+--------------------------------------------------------------------------------
+[ADDED] The Layer Panel displays remaining zone swaps and the next reset countdown.
+[FIXED] PvP ranks, scores and Legacy challenges are tracked per character, preventing alts from inheriting account progress.
+
 v0.8.1 - Guild Tools, Progress & Layers
 --------------------------------------------------------------------------------
 [ADDED] Guild Members shows online members' zones. Zones that match yours appear green.

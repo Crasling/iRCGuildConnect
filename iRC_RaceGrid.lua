@@ -1237,6 +1237,16 @@ local function serializeRaidProgress(progress)
     return table.concat(fields, ",")
 end
 
+local function serializeRaidBossProgress(progress)
+    local fields = {}
+    for _, raid in ipairs(progress and progress.PVE and progress.PVE.raids or {}) do
+        if raid.bossesTotal then
+            fields[#fields + 1] = table.concat({ raid.id, raid.bossesFull, raid.bossesHalf, raid.bossesTotal }, ":")
+        end
+    end
+    return table.concat(fields, ",")
+end
+
 local function serializeGuildReport(report, includeDescription)
     local scope = report.serverRuleset or iRC:GetGuildDirectoryScope()
     if not iRC:IsGuildDirectoryScopeSupported(scope) then return nil end
@@ -1309,6 +1319,7 @@ local function serializeGuildReport(report, includeDescription)
         local pvp = report.progress and report.progress.PVP
         fields[#fields + 1] = pvp and pvp.highestRank ~= nil and tostring(pvp.highestRank) or ""
         fields[#fields + 1] = pvp and pvp.score ~= nil and tostring(pvp.score) or ""
+        fields[#fields + 1] = serializeRaidBossProgress(report.progress)
     end
     return table.concat(fields, SEP) .. SEP .. "@" .. scope
 end
@@ -1375,6 +1386,7 @@ function RaceGrid:BroadcastReport(fromClick)
     local pvp = report.progress and report.progress.PVP
     classBreakdownFields[#classBreakdownFields + 1] = pvp and pvp.highestRank ~= nil and tostring(pvp.highestRank) or ""
     classBreakdownFields[#classBreakdownFields + 1] = pvp and pvp.score ~= nil and tostring(pvp.score) or ""
+    classBreakdownFields[#classBreakdownFields + 1] = serializeRaidBossProgress(report.progress)
     send(GRID_PREFIX, table.concat(classBreakdownFields, SEP), "CHANNEL", CHANNEL_NAME)
     iRC:DebugMsg(iRC:Text("RACEGRID_GUILD_REPORT_SENT", report.guildName, report.activeLevel60,
         report.activeMembers, report.activePlayers, report.members), 3)
@@ -1453,6 +1465,23 @@ local function parseProgressSummary(parts, first, members)
         if not progress.PVP or not rank or not score or score < rank
             or (rank == 0 and score ~= 0) then return nil, false end
         progress.PVP.highestRank, progress.PVP.score = rank, score
+    end
+    local bossCounts = tostring(parts[first + 7] or "")
+    if bossCounts ~= "" then
+        if #bossCounts > 100 or not progress.PVE or not progress.PVE.raids then return nil, false end
+        local byID = {}
+        for _, raid in ipairs(progress.PVE.raids) do byID[raid.id] = raid end
+        for token in bossCounts:gmatch("[^,]+") do
+            local idText, fullText, halfText, totalText = token:match("^(%d+):(%d+):(%d+):(%d+)$")
+            local raid = byID[tonumber(idText)]
+            local full, half, total = tonumber(fullText), tonumber(halfText), tonumber(totalText)
+            if not raid or raid.bossesTotal or not full or not half or not total
+                or not iRC.Progress.GetRaidBossCount or total ~= iRC.Progress:GetRaidBossCount(raid.id)
+                or full > half or half > total
+                or (full == total) ~= (raid.state == "CLEARED")
+                or (half == total) ~= (raid.state ~= "NONE") then return nil, false end
+            raid.bossesFull, raid.bossesHalf, raid.bossesTotal = full, half, total
+        end
     end
     return progress, true
 end
@@ -2494,6 +2523,17 @@ local function guildDirectoryOrder(a, b, sortKey)
             if firstCount ~= secondCount then return firstCount > secondCount end
             local firstPartial, secondPartial = tonumber(first.partial) or 0, tonumber(second.partial) or 0
             if firstPartial ~= secondPartial then return firstPartial > secondPartial end
+            local firstFull, firstHalf, secondFull, secondHalf = 0, 0, 0, 0
+            for _, raid in ipairs(first.raids or {}) do
+                firstFull = firstFull + (tonumber(raid.bossesFull) or 0)
+                firstHalf = firstHalf + (tonumber(raid.bossesHalf) or 0)
+            end
+            for _, raid in ipairs(second.raids or {}) do
+                secondFull = secondFull + (tonumber(raid.bossesFull) or 0)
+                secondHalf = secondHalf + (tonumber(raid.bossesHalf) or 0)
+            end
+            if firstFull ~= secondFull then return firstFull > secondFull end
+            if firstHalf ~= secondHalf then return firstHalf > secondHalf end
         end
         end
     end

@@ -108,8 +108,8 @@ end
 local function getRecruitmentWhispers(value)
     local whispers = {}
     value = tostring(value or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
-    for line in (value .. "\n"):gmatch("(.-)\n") do
-        line = normalizeRecruitmentWhisper(line)
+    for rawLine in (value .. "\n"):gmatch("(.-)\n") do
+        local line = normalizeRecruitmentWhisper(rawLine)
         if line ~= "" then
             whispers[#whispers + 1] = line
             if #whispers >= MAX_RECRUITMENT_WHISPERS then break end

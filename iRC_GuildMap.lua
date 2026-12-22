@@ -37,6 +37,7 @@ local LAYERSWAP_BURST_WINDOW = 10
 local LAYERSWAP_BURST_LIMIT = 20
 local LAYER_PANEL_WIDTH = foreverReader and 142 or 112
 local LAYER_PANEL_HEIGHT = 36
+local LAYER_PANEL_QUOTA_HEIGHT = 51
 local initialized, mapInitialized, mapInitializationArmed, mapInitializationPending, positionSendPending
 local mapTicker
 local layerPanelTicker, layerStatusRefreshAt
@@ -612,6 +613,14 @@ local function initializeLayerPanel()
     layerPanel.value:SetText(foreverReader and iRC:Text("LAYER_LOCAL_DETECTING") or "Layer --")
     layerPanel.value:SetTextColor(0.72, 0.72, 0.72)
     layerPanel.value:SetShadowColor(0, 0, 0, 0.9)
+    if foreverActions then
+        layerPanel.swapQuota = layerPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        layerPanel.swapQuota:SetJustifyH("CENTER")
+        layerPanel.swapQuota:SetJustifyV("MIDDLE")
+        layerPanel.swapQuota:SetWordWrap(false)
+        layerPanel.swapQuota:SetShadowColor(0, 0, 0, 0.9)
+        layerPanel.swapQuota:SetShown(false)
+    end
     local valueFont = GameFontNormalLarge and GameFontNormalLarge:GetFont()
     local fontSize = foreverReader and 14 or 18
 
@@ -619,12 +628,26 @@ local function initializeLayerPanel()
     local function applyPanelScale(scale)
         scale = math.max(0.75, math.min(2.5, tonumber(scale) or 1))
         layerPanel.displayScale = scale
-        layerPanel:SetSize(LAYER_PANEL_WIDTH * scale, LAYER_PANEL_HEIGHT * scale)
+        local showQuota = layerPanel.swapQuotaVisible
+        local height = showQuota and LAYER_PANEL_QUOTA_HEIGHT or LAYER_PANEL_HEIGHT
+        layerPanel:SetSize(LAYER_PANEL_WIDTH * scale, height * scale)
         layerPanel.value:ClearAllPoints()
-        layerPanel.value:SetPoint("CENTER", layerPanel, "CENTER", 0, 0)
+        if showQuota then
+            layerPanel.value:SetPoint("TOP", layerPanel, "TOP", 0, -4 * scale)
+        else
+            layerPanel.value:SetPoint("CENTER", layerPanel, "CENTER", 0, 0)
+        end
         layerPanel.value:SetSize((LAYER_PANEL_WIDTH - 20) * scale, 26 * scale)
         layerPanel.value:SetShadowOffset(scale, -scale)
         if valueFont then layerPanel.value:SetFont(valueFont, fontSize * scale, "") end
+        if layerPanel.swapQuota then
+            local quota = layerPanel.swapQuota
+            quota:ClearAllPoints()
+            quota:SetPoint("BOTTOM", layerPanel, "BOTTOM", 0, 5 * scale)
+            quota:SetSize((LAYER_PANEL_WIDTH - 20) * scale, 15 * scale)
+            quota:SetShadowOffset(scale, -scale)
+            if valueFont then quota:SetFont(valueFont, 11 * scale, "") end
+        end
         if resize then
             resize:SetSize(12 * scale, 12 * scale)
             resize:ClearAllPoints()
@@ -650,6 +673,7 @@ local function initializeLayerPanel()
         local x, y = GetCursorPosition()
         self.dragging, self.startX, self.startY = true, x, y
         self.startScale = layerPanel.displayScale or 1
+        self.startHeight = layerPanel.swapQuotaVisible and LAYER_PANEL_QUOTA_HEIGHT or LAYER_PANEL_HEIGHT
     end)
     resize:SetScript("OnUpdate", function(self)
         if not self.dragging then return end
@@ -657,8 +681,9 @@ local function initializeLayerPanel()
         local parentScale = UIParent:GetEffectiveScale() or 1
         local deltaX = (x - self.startX) / parentScale
         local deltaY = (self.startY - y) / parentScale
-        local scaleDelta = (deltaX * LAYER_PANEL_WIDTH + deltaY * LAYER_PANEL_HEIGHT)
-            / (LAYER_PANEL_WIDTH * LAYER_PANEL_WIDTH + LAYER_PANEL_HEIGHT * LAYER_PANEL_HEIGHT)
+        local height = self.startHeight or LAYER_PANEL_HEIGHT
+        local scaleDelta = (deltaX * LAYER_PANEL_WIDTH + deltaY * height)
+            / (LAYER_PANEL_WIDTH * LAYER_PANEL_WIDTH + height * height)
         applyPanelScale(self.startScale + scaleDelta)
     end)
     resize:SetScript("OnMouseUp", function(self)
@@ -689,12 +714,6 @@ local function initializeLayerPanel()
         tooltip:AddLine(" ")
         tooltip:AddLine(iRC:Text(key), 1, 0.82, 0.35)
     end
-    local swapTooltipTicker
-    local function stopSwapTooltipTicker()
-        if not swapTooltipTicker then return end
-        swapTooltipTicker:Cancel()
-        swapTooltipTicker = nil
-    end
     local function showLayerTooltip(self)
         self:SetBackdropBorderColor(0.9, 0.65, 0.25, 1)
         local tooltip = GameTooltip
@@ -724,6 +743,14 @@ local function initializeLayerPanel()
             end
             if foreverActions then
                 addTooltipSection(tooltip, "LAYER_SWAP_TOOLTIP_HEADER")
+                if self.swapRemaining ~= nil then
+                    tooltip:AddLine(iRC:Text("LAYER_SWAP_QUOTA", self.swapRemaining, self.swapMaximum), 1, 1, 1)
+                    if self.swapResetSeconds and self.swapRemaining > 0 then
+                        tooltip:AddLine(iRC:Text("LAYER_SWAP_QUOTA_RESET",
+                            math.floor(self.swapResetSeconds / 60), self.swapResetSeconds % 60), 1, 0.82, 0.35)
+                    end
+                    tooltip:AddLine(iRC:Text("LAYER_SWAP_QUOTA_SOURCE"), 0.78, 0.78, 0.78, true)
+                end
                 local compatible
                 compatible, swapCooldown = foreverActions:GetSwapAvailability(mapID)
                 if swapCooldown then
@@ -769,27 +796,57 @@ local function initializeLayerPanel()
         end
         tooltip:AddLine(iRC:Text("LAYER_PANEL_VISIBILITY"), 0.78, 0.78, 0.78, true)
         tooltip:Show()
-        if swapCooldown and C_Timer and C_Timer.NewTicker and tooltip.IsOwned then
-            if not swapTooltipTicker then
-                swapTooltipTicker = C_Timer.NewTicker(1, function()
-                    if self:IsShown() and GameTooltip and GameTooltip:IsOwned(self) then
+    end
+    local quotaTicker
+    local function stopQuotaTicker()
+        if quotaTicker then quotaTicker:Cancel(); quotaTicker = nil end
+    end
+    local function updateQuota(self, mapID)
+        local remaining, seconds, maximum = foreverActions:GetSwapQuota(mapID)
+        local visible = remaining ~= nil
+        local changed = remaining ~= self.swapRemaining or seconds ~= self.swapResetSeconds or maximum ~= self.swapMaximum
+        self.swapRemaining, self.swapResetSeconds, self.swapMaximum = remaining, seconds, maximum
+        if visible ~= self.swapQuotaVisible then
+            self.swapQuotaVisible = visible
+            self.swapQuota:SetShown(visible)
+            applyPanelScale(self.displayScale)
+        end
+        if visible and changed then
+            local label = seconds and iRC:Text("LAYER_SWAP_QUOTA_TIMER", remaining, maximum, math.floor(seconds / 60), seconds % 60)
+                or iRC:Text("LAYER_SWAP_QUOTA", remaining, maximum)
+            self.swapQuota:SetText(label)
+            if remaining == 0 then self.swapQuota:SetTextColor(1, 0.35, 0.3)
+            elseif remaining <= 3 then self.swapQuota:SetTextColor(1, 0.72, 0.28)
+            else self.swapQuota:SetTextColor(0.88, 0.85, 0.77) end
+        end
+        return changed
+    end
+    if foreverActions then
+        function layerPanel:RefreshSwapQuota(visible, mapID)
+            if not visible then stopQuotaTicker(); return end
+            updateQuota(self, mapID or currentPlayerMapId())
+            if not self.swapMaximum then stopQuotaTicker(); return end
+            if not quotaTicker and C_Timer and C_Timer.NewTicker then
+                quotaTicker = C_Timer.NewTicker(1, function()
+                    if not self:IsShown() then stopQuotaTicker(); return end
+                    local changed = updateQuota(self, currentPlayerMapId())
+                    if changed and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then
                         showLayerTooltip(self)
-                    else
-                        stopSwapTooltipTicker()
                     end
+                    if not self.swapMaximum then stopQuotaTicker() end
                 end)
             end
-        else
-            stopSwapTooltipTicker()
         end
+        layerPanel:SetScript("OnShow", function(self) self:RefreshSwapQuota(true) end)
+        layerPanel:SetScript("OnHide", stopQuotaTicker)
     end
     layerPanel.RefreshLayerTooltip = showLayerTooltip
     layerPanel:SetScript("OnEnter", function(self)
         if foreverActions then foreverActions:Compare() end
+        if self.RefreshSwapQuota then self:RefreshSwapQuota(true) end
         showLayerTooltip(self)
     end)
     layerPanel:SetScript("OnLeave", function(self)
-        stopSwapTooltipTicker()
         self:SetBackdropBorderColor(unpack(colors.edge))
         if GameTooltip then GameTooltip:Hide() end
     end)
@@ -872,8 +929,11 @@ function GuildMap:UpdateLocalLayerDisplay()
     if not layerPanelAvailable then return end
     if foreverReader then
         local visible = shouldShowLayerPanel()
-        local value, phase, changedUntil
-        if visible then value, phase, changedUntil = localLayerPresentation(currentPlayerMapId()) end
+        local value, phase, changedUntil, mapID
+        if visible then
+            mapID = currentPlayerMapId()
+            value, phase, changedUntil = localLayerPresentation(mapID)
+        end
         if changedUntil ~= layerStatusRefreshAt then
             layerStatusRefreshAt = changedUntil
             if changedUntil and C_Timer and C_Timer.After then
@@ -894,6 +954,7 @@ function GuildMap:UpdateLocalLayerDisplay()
         if mapControls and mapControls.layerLabel then mapControls.layerLabel:SetShown(visible) end
         if layerPanel then
             layerPanel:SetShown(visible)
+            if layerPanel.RefreshSwapQuota then layerPanel:RefreshSwapQuota(visible, mapID) end
             if visible and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(layerPanel) then
                 layerPanel:RefreshLayerTooltip()
             end
@@ -2402,6 +2463,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         local loadedAddon = ...
         if loadedAddon == "Blizzard_WorldMap" then armMapInitialization() end
         if foreverActions and loadedAddon == iRC.Name then foreverActions:RegisterPrefix() end
+        if foreverActions and loadedAddon == "LayerSwap" and layerPanel then GuildMap:UpdateLocalLayerDisplay() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         if foreverActions then foreverActions:ScheduleHostOffAtLogin(...) end
         if foreverReader then
