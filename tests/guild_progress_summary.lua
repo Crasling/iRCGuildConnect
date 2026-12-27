@@ -182,7 +182,14 @@ assert(bossCount(progress:ReadLocal()) == 2, "confirmed character kills survive 
 currentCharacter, iRCCharDB = "Alt One", {}
 assert(bossCount(progress:ReadLocal()) == 0, "an alt cannot inherit the main's saved boss history")
 fullClear = true
-assert(bossCount(progress:ReadLocal()) == 0, "even a completed character challenge cannot manufacture individual boss kills")
+catalog = progress:ReadLocal()
+assert(bossCount(catalog) == 0 and not catalog.PVE[1].earned,
+    "an account completion cannot credit individual bosses or the legacy full-clear report")
+for _, boss in ipairs(bosses) do iRCCharDB.raidBossKills[boss[4]] = true end
+catalog = progress:ReadLocal()
+assert(bossCount(catalog) == 8 and catalog.PVE[1].earned,
+    "a character's confirmed kills complete both the boss report and full-clear report")
+iRCCharDB.raidBossKills = {}
 fullClear = false
 bosses[1][6] = "Self"
 assert(bossCount(progress:ReadLocal()) == 0, "a criterion attributed to a different character is ignored")
@@ -203,6 +210,18 @@ assert(bossCount(progress:ReadLocal()) == 2, "the main retains only its own kill
 bosses[2][5], bosses[2][6] = true, "Self"
 assert(bossCount(progress:ReadLocal()) == 3, "a completed criterion explicitly attributed to this character is also accepted")
 
+packets = {}
+local deferredSend
+function addon:DeferLowTraffic(key, callback)
+    assert(key == "traffic:legacy-progress")
+    deferredSend = callback
+    return true
+end
+progress:Send(true)
+assert(deferredSend and #packets == 0, "progress sharing waits until the low-traffic queue allows it")
+addon.DeferLowTraffic = nil
+deferredSend()
+assert(#packets >= 2, "queued progress is sent when permitted")
 packets = {}
 progress:Send(true)
 assert(#packets >= 2, "boss reports use a separate compatible progress bucket")

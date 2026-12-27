@@ -393,7 +393,7 @@ function Progress:ReadLocal()
         local bucket = categoryBucket(categoryID)
         if bucket then
             for index = 1, GetCategoryNumAchievements(categoryID) or 0 do
-                local id, name, _, _, _, _, _, _, _, _, _, _, earnedByCharacter =
+                local id, name, _, _, _, _, _, _, _, _, _, _, earnedByCharacter, earnedBy =
                     GetAchievementInfo(categoryID, index)
                 if not iRC:IsSecretValue(id) and not iRC:IsSecretValue(name)
                     and type(id) == "number" and type(name) == "string" and not seen[id] then
@@ -401,6 +401,8 @@ function Progress:ReadLocal()
                     local ok, points = pcall(C_Traits.GetTraitCurrencyForAchievement, LEGACY_CURRENCY, id)
                     if ok and not iRC:IsSecretValue(points) and type(points) == "number" and points > 0 then
                         local earned = knownValue(earnedByCharacter, "boolean") and earnedByCharacter
+                            and knownValue(earnedBy, "string") and ownKey ~= ""
+                            and iRC:NormalizeName(earnedBy) == ownKey
                         if bucket == "PVP" then
                             if not pvpEarned[id] and earnedPVPChallenge(id, result.pvpRank, ownKey) then pvpEarned[id] = true end
                             earned = pvpEarned[id] == true
@@ -417,10 +419,16 @@ function Progress:ReadLocal()
     for _, entry in ipairs(result.PVE) do
         local bosses = self:GetRaidBossCatalog(entry.id, true) or {}
         rememberSavedRaidKills(entry.id, bosses, lockouts, kills)
+        local defeated = 0
         for _, boss in ipairs(bosses) do
             if boss.earnedHere then kills[boss.id] = true end
-            result.BOSSES[#result.BOSSES + 1] = { id = boss.id, earned = kills[boss.id] == true }
+            local earned = kills[boss.id] == true
+            if earned then defeated = defeated + 1 end
+            result.BOSSES[#result.BOSSES + 1] = { id = boss.id, earned = earned }
         end
+        -- Send the same character-specific result in both report formats.
+        -- The account's completed flag cannot fill in missing boss kills.
+        if #bosses > 0 then entry.earned = defeated == #bosses end
     end
     for _, bucket in ipairs(BUCKETS) do
         table.sort(result[bucket], function(a, b) return a.id < b.id end)
@@ -476,6 +484,7 @@ local function store(sender, bucket, entries, pvpRank)
 end
 
 function Progress:Send(force)
+    if iRC.DeferLowTraffic and iRC:DeferLowTraffic("traffic:legacy-progress", function() Progress:Send(force) end) then return end
     if not iRC:IsGuildConnectionActive() then return end
     local catalog = self:ReadLocal()
     local playerName = iRC:GetPlayerName()
