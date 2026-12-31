@@ -48,10 +48,6 @@ end
 
 -- Hidden /played capture ----------------------------------------------------
 
-local function printAdminPlaytime(message)
-    if iRC.IsTestAdmin and iRC:IsTestAdmin() then iRC:Print(message) end
-end
-
 local function restorePlayedChatFrames()
     for chatFrame in pairs(playedSuppressedChatFrames) do
         if chatFrame and chatFrame.RegisterEvent then chatFrame:RegisterEvent("TIME_PLAYED_MSG") end
@@ -95,14 +91,14 @@ function Sync:RequestHiddenTimePlayed()
     playedLastRequestAt = token.sentAt
     suppressPlayedChatFrames()
     iRC:DebugMsg("iRC /played request #" .. token.id .. " sent for active Guild Found monitoring.", 3)
-    printAdminPlaytime("Playtime check #" .. token.id .. " started by iRC.")
+
     RequestTimePlayed()
     C_Timer.After(5, function() keepPlayedChatFramesSuppressed(token) end)
     C_Timer.After(PLAYED_RESPONSE_TIMEOUT, function()
         if playedRequestToken ~= token then return end
         iRC:DebugMsg("iRC /played request #" .. token.id .. " timed out after "
             .. playedRequestAge(token) .. " seconds; chat display restored.", 3)
-        printAdminPlaytime("Playtime check #" .. token.id .. " timed out.")
+
         playedRequestToken = nil
         restorePlayedChatFrames()
         if token.stopped then
@@ -188,12 +184,36 @@ local function entryFor(name)
     return entry
 end
 
-local function effectiveStatus(entry)
-    local verified, clean = entry.gmVerified, entry.gmClean
+local function rememberOverrideApproval(entry)
+    entry.overrideApproval = {
+        timestamp = entry.gmTimestamp, source = entry.overrideSource,
+        verified = entry.gmVerified, clean = entry.gmClean,
+    }
+end
+
+local function hasAuthorizedOverride(entry, db)
+    if not entry or (tonumber(entry.gmTimestamp) or 0) <= 0 then return false end
+    local proof = entry.overrideApproval
+    if type(proof) == "table" then
+        return proof.timestamp == entry.gmTimestamp and proof.source == entry.overrideSource
+            and proof.verified == entry.gmVerified and proof.clean == entry.gmClean
+    end
+    -- Previously saved decisions only become effective after checking their
+    -- original author's live verification permission. Anonymous decisions
+    -- and decisions from former test-only administrators require a new review.
+    if not iRC:GuildMemberHasPermission(entry.overrideSource, "verification", db) then return false end
+    rememberOverrideApproval(entry)
+    return true
+end
+
+local function effectiveStatus(entry, db)
+    local verified, clean
+    local authorized = hasAuthorizedOverride(entry, db)
+    if authorized then verified, clean = entry.gmVerified, entry.gmClean end
     if verified == nil then verified = entry.verified end
     local issueAt = tonumber(entry.tamperAt) or 0
     if clean == nil or issueAt > 0 and (tonumber(entry.gmTimestamp) or 0) <= issueAt then clean = entry.clean end
-    return verified, clean
+    return verified, clean, authorized
 end
 
 local function rememberMailEligibility(entry)
@@ -203,7 +223,7 @@ local function rememberMailEligibility(entry)
     local key = iRC:NormalizeName(entry.name)
     local history = db.guildFoundMailHistory
     local record = history[key]
-    local verified, clean = effectiveStatus(entry)
+    local verified, clean = effectiveStatus(entry, db)
     if verified == true and clean == true then
         local now = time()
         if not record or record.closed or now - record.through > 172800 or now < record.through then
@@ -234,7 +254,12 @@ end
 
 function Sync:HasMailEligibilityAt(name, earliest, latest)
     local db = connection()
-    local record = db and db.guildFoundMailHistory and db.guildFoundMailHistory[iRC:NormalizeName(name)]
+    local key = iRC:NormalizeName(name)
+    local record = db and db.guildFoundMailHistory and db.guildFoundMailHistory[key]
+    local entry = db and db.guildFoundRoster and db.guildFoundRoster[key]
+    local decisionAt = tonumber(entry and entry.gmTimestamp) or 0
+    if decisionAt > 0 and not hasAuthorizedOverride(entry, db)
+        and latest >= decisionAt and (entry.verified ~= true or entry.clean ~= true) then return false end
     return record ~= nil and record.since <= earliest and record.through >= latest
 end
 
@@ -262,20 +287,25 @@ function Sync:GetStatus(name, snapshot)
             entry.auctionEvidence = history.auctionGuildKey == db.key and history.auctionEvidence or nil
         end
     end
-    local effectiveVerified, effectiveClean = effectiveStatus(entry)
+    local effectiveVerified, effectiveClean, authorized = effectiveStatus(entry, db)
+    local gmVerified, gmClean, gmTimestamp, overrideSource, directOverride
+    if authorized then
+        gmVerified, gmClean, gmTimestamp = entry.gmVerified, entry.gmClean, entry.gmTimestamp
+        overrideSource, directOverride = entry.overrideSource, entry.directOverride
+    end
     -- A decision only clears evidence that existed before it. A later
     -- monitoring discrepancy requires a fresh review instead of inheriting
     -- an older Clean override.
     local discrepancyAt = tonumber(entry.tamperAt) or 0
-    local decisionAt = tonumber(entry.gmTimestamp) or 0
+    local decisionAt = tonumber(gmTimestamp) or 0
     local playtimeReview = entry.playtimeReview
     return {
         -- Keep the member report as audit metadata, but use an explicit Guild
         -- Master decision as the effective Guild Found result. Addon presence
         -- is evaluated separately, so an override cannot hide a missing client.
         verified = effectiveVerified, clean = effectiveClean, source = entry.source,
-        lastSeen = entry.lastSeen, gmTimestamp = entry.gmTimestamp,
-        overrideSource = entry.overrideSource, directOverride = entry.directOverride,
+        lastSeen = entry.lastSeen, gmTimestamp = gmTimestamp,
+        overrideSource = overrideSource, directOverride = directOverride,
         tamperAt = entry.tamperAt, rawVerified = entry.verified, rawClean = entry.clean,
         moneyBefore = entry.moneyBefore, moneyAfter = entry.moneyAfter,
         moneyBeforeAt = entry.moneyBeforeAt, moneyAfterAt = entry.moneyAfterAt,
@@ -285,11 +315,11 @@ function Sync:GetStatus(name, snapshot)
         previousDiscrepancies = iRC:NormalizeName(name) == iRC:NormalizeName(iRC:GetPlayerName())
             and localHistory().discrepancyHistory or entry.discrepancyHistory,
         witnessedBy = entry.witnessedBy, witnessedAt = entry.witnessedAt,
-        gmVerified = entry.gmVerified, gmClean = entry.gmClean,
+        gmVerified = gmVerified, gmClean = gmClean,
         playtimeReview = playtimeReview, playtimeObservation = entry.playtimeObservation, auctionEvidence = entry.auctionEvidence,
         playtimeReviewPending = playtimeReview ~= nil and playtimeReview.kind == "PLAYED_GAP"
-            and (entry.gmClean ~= true or playtimeReview.at >= decisionAt),
-        cleanDecisionSuperseded = entry.gmClean ~= nil and discrepancyAt > 0 and decisionAt <= discrepancyAt,
+            and (gmClean ~= true or playtimeReview.at >= decisionAt),
+        cleanDecisionSuperseded = gmClean ~= nil and discrepancyAt > 0 and decisionAt <= discrepancyAt,
     }
 end
 
@@ -742,16 +772,18 @@ end
 local function storeOverride(name, verified, clean, stamp, source, direct)
     local entry = entryFor(name)
     if not entry or not stamp or stamp < 1 or stamp > time() + 300 then return false end
-    local previous = entry.gmTimestamp or 0
+    local previous = hasAuthorizedOverride(entry) and entry.gmTimestamp or 0
     if stamp < previous then return false end
     if stamp == previous then
         if entry.gmVerified ~= verified or entry.gmClean ~= clean then return false end
         if direct then entry.directOverride, entry.overrideSource = true, source end
+        rememberOverrideApproval(entry)
         if iRC.InvalidateGuildMemberRow then iRC:InvalidateGuildMemberRow(name) end
         return true
     end
     entry.gmVerified, entry.gmClean, entry.gmTimestamp = verified, clean, stamp
     entry.overrideSource, entry.directOverride = source, direct == true
+    rememberOverrideApproval(entry)
     rememberMailEligibility(entry)
     if iRC.InvalidateGuildMemberRow then iRC:InvalidateGuildMemberRow(name) end
     return true
@@ -780,7 +812,7 @@ end
 local function discrepancyIsUnresolved(entry)
     local discrepancyAt = tonumber(entry and entry.tamperAt) or 0
     local decisionAt = tonumber(entry and entry.gmTimestamp) or 0
-    return discrepancyAt > 0 and not (entry.gmClean == true and decisionAt > discrepancyAt)
+    return discrepancyAt > 0 and not (hasAuthorizedOverride(entry) and entry.gmClean == true and decisionAt > discrepancyAt)
 end
 
 local function queueWitnessRelay(name)
@@ -810,14 +842,18 @@ local function queueRelay(name)
         local current = connection()
         if not current or current.key ~= guildKey then return end
         local row = current.guildFoundRoster[key]
-        if row and row.gmTimestamp and iRC:IsRulesetBroadcaster() then send(IRC_ROSTER, relayPayload(row)) end
+        if row and hasAuthorizedOverride(row, current) and iRC:IsRulesetBroadcaster()
+            and iRC:HasGuildPermission("verification")
+            and iRC:GuildMemberHasPermission(row.overrideSource, "verification", current) then
+            send(IRC_ROSTER, relayPayload(row))
+        end
     end)
 end
 
 function Sync:RelayOverrides(targetName)
     if iRC:DeferLowTraffic("traffic:verification-overrides:" .. tostring(targetName or "guild"), function() Sync:RelayOverrides(targetName) end) then return false end
     local db = connection()
-    if not db or not iRC:IsRulesetBroadcaster() then return false end
+    if not db or not iRC:IsRulesetBroadcaster() or not iRC:HasGuildPermission("verification") then return false end
     local payload, sent = "R:", false
     local function flush()
         if #payload <= 2 then return end
@@ -828,15 +864,9 @@ function Sync:RelayOverrides(targetName)
     end
     local rows = {}
     for _, entry in pairs(db.guildFoundRoster or {}) do
-        -- Decisions created locally before the relay-source field existed can
-        -- be attributed safely only on their original authorized client.
-        if type(entry) == "table" and entry.directOverride and entry.overrideSource == "iRC"
-            and iRC:HasGuildPermission("verification") then
-            entry.overrideSource = iRC:GetPlayerName()
-        end
-        local sourceRank = type(entry) == "table" and iRC:GetGuildMemberRankIndex(entry.overrideSource)
-        if type(entry) == "table" and entry.name and entry.gmTimestamp
-            and iRC:GuildMemberHasPermission(entry.overrideSource, "verification")
+        -- Legacy anonymous decisions cannot be republished as a new decision.
+        if type(entry) == "table" and entry.name and hasAuthorizedOverride(entry, db)
+            and iRC:GuildMemberHasPermission(entry.overrideSource, "verification", db)
             and iRC:IsGuildMemberName(entry.name) then
             rows[#rows + 1] = entry
         end
@@ -919,7 +949,9 @@ function Sync:SetGoldOverride(name, clean)
     local entry = entryFor(name)
     if not entry then return false end
     -- A monitoring review must not alter an existing eligibility decision.
-    return self:SetOverride(name, entry.gmVerified, clean, true)
+    local verified
+    if hasAuthorizedOverride(entry) then verified = entry.gmVerified end
+    return self:SetOverride(name, verified, clean, true)
 end
 
 function Sync:DescribeStatus(name, compact, status, goldOnly)
@@ -1009,33 +1041,26 @@ function Sync:ReceiveRoster(message, sender, channel)
                 iRC:Print(iRC:Text("RL_MONEY_DISCREPANCY"))
             end
         end
-    elseif marker == "G:" or marker == "O:" then
-        local direct = marker == "G:"
-        local senderRank = iRC:GetGuildMemberRankIndex(sender)
-        -- Both new decisions and relays must come from a rank currently
-        -- trusted with verification management. Relays retain the original
-        -- decision timestamp and cannot silently become a newer decision.
+    elseif marker == "G:" then
+        -- Direct decisions require live verification permission. The old
+        -- anonymous O: relay cannot establish who originally made a decision.
         if not iRC:GuildMemberHasPermission(sender, "verification") then return end
         if #fields % 4 ~= 0 then return end
         for index = 1, #fields, 4 do
             local name, stamp = fields[index], number(fields[index + 3], time() + 300)
             if validBool(fields[index + 1]) and validBool(fields[index + 2]) and stamp
                 and storeOverride(name, readBool(fields[index + 1]), readBool(fields[index + 2]), stamp,
-                    direct and sender or "iRC relay", direct) then
+                    sender, true) then
                 pendingRelays[iRC:NormalizeName(name)] = nil
                 if iRC.RecordRelayReceipt then
-                    iRC:RecordRelayReceipt("verificationDecisions", sender, direct and sender or nil, stamp)
+                    iRC:RecordRelayReceipt("verificationDecisions", sender, sender, stamp)
                 end
             end
         end
     elseif marker == "R:" then
-        -- The original source is carried for audit attribution, but the
-        -- actual sender must also have verification authority or be the
-        -- currently elected relay. Otherwise a member could forge an
-        -- authorized officer's name in the source field. Authorized officers
-        -- remain valid during brief differences in clients' election views.
+        -- The source field is only attribution. The actual sender needs
+        -- verification permission even when elected to relay guild data.
         local authorizedSender = iRC:GuildMemberHasPermission(sender, "verification")
-            or iRC.IsRulesetBroadcasterName and iRC:IsRulesetBroadcasterName(sender)
         if not authorizedSender then
             iRC:DebugMsg("Rejected Guild Found override relay from unauthorized member "
                 .. iRC:FormatPlayerName(sender) .. ".", 2)
@@ -1044,7 +1069,6 @@ function Sync:ReceiveRoster(message, sender, channel)
         if #fields % 5 ~= 0 then return end
         for index = 1, #fields, 5 do
             local name, stamp, source = fields[index], number(fields[index + 3], time() + 300), fields[index + 4]
-            local sourceRank = iRC:GetGuildMemberRankIndex(source)
             if validBool(fields[index + 1]) and validBool(fields[index + 2]) and stamp
                 and iRC:GuildMemberHasPermission(source, "verification")
                 and storeOverride(name, readBool(fields[index + 1]), readBool(fields[index + 2]), stamp, source, false) then
@@ -1212,7 +1236,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         iRC:DebugMsg("/played reply arrived while iRC request #" .. token.id .. " was pending ("
             .. playedRequestAge(token) .. " seconds; monitoring "
             .. (monitoringActive and "active" or "inactive") .. ").", 3)
-        printAdminPlaytime("Playtime reply during iRC check #" .. token.id .. ".")
+
         if token.stopped or not monitoringActive or not moneyReady then
             local retryAfterStoppedRequest = token.stopped and monitoringActive and moneyReady
             if not monitoringActive then Sync:StopMoneyMonitoring() end

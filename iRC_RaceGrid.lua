@@ -2,7 +2,7 @@ local _, private = ...
 local iRC = private and private.iRC
 if not iRC then return end
 
--- Public guild directory, cache exchange, admin probe, and layer routing
+-- Public guild directory, cache exchange, and layer routing
 --
 -- These data families share the hidden iRCComms channel but use independent
 -- prefixes and wire versions. Updating one route therefore does not force an
@@ -13,11 +13,9 @@ iRC.RaceGrid = RaceGrid
 
 local GRID_PREFIX = "iRCGridV1"
 local LAYER_PREFIX = "iRCLayerV1"
-local ADMIN_PREFIX = "iRCAdminV1"
 local CHANNEL_NAME = "iRCCommsV1"
 local WIRE_VERSION = tostring(iRC.GridWireVersion or "8")
 local LAYER_WIRE_VERSION = tostring(iRC.LayerWireVersion or "8")
-local ADMIN_WIRE_VERSION = tostring(iRC.AdminWireVersion or "6")
 local PACKET_PROTOCOLS = {
     GUILD_REPORT = { prefix = GRID_PREFIX, version = WIRE_VERSION },
     GUILD_DESC = { prefix = GRID_PREFIX, version = WIRE_VERSION },
@@ -26,8 +24,6 @@ local PACKET_PROTOCOLS = {
     CACHE_OFFER = { prefix = GRID_PREFIX, version = WIRE_VERSION },
     CACHE_GET = { prefix = GRID_PREFIX, version = WIRE_VERSION },
     CACHE_DATA = { prefix = GRID_PREFIX, version = WIRE_VERSION },
-    ADMIN_PRESENCE_REQUEST = { prefix = ADMIN_PREFIX, version = ADMIN_WIRE_VERSION },
-    ADMIN_PRESENCE_RESPONSE = { prefix = ADMIN_PREFIX, version = ADMIN_WIRE_VERSION },
     LAYER_STATE = { prefix = LAYER_PREFIX, version = LAYER_WIRE_VERSION },
     LAYER_QUERY = { prefix = LAYER_PREFIX, version = LAYER_WIRE_VERSION },
     LAYER_BOOK = { prefix = LAYER_PREFIX, version = LAYER_WIRE_VERSION },
@@ -37,7 +33,6 @@ local PACKET_PROTOCOLS = {
 local PREFIX_SCOPES = {
     [GRID_PREFIX] = "race-grid",
     [LAYER_PREFIX] = "race-layer",
-    [ADMIN_PREFIX] = "race-admin",
 }
 if iRC.LayerDetectionUnavailable then PREFIX_SCOPES[LAYER_PREFIX] = nil end
 
@@ -517,65 +512,15 @@ local function getChannelId(channelName)
     return type(channelId) == "number" and channelId > 0 and channelId or nil
 end
 
--- Session-only roster used by the test-admin diagnostics page. The server's
--- channel roster is authoritative for who is online; version replies merely
--- enrich those rows and never add an offline character to the displayed list.
-local ADMIN_PROBE_RETRY_DELAY = 15
-local ADMIN_PROBE_RESPONSE_LIFETIME = 300
-local ADMIN_PROBE_REQUEST_LIMIT = 16
-local adminPresence = {
-    users = {}, versions = {}, requestedAt = 0, requestedMonoAt = 0,
-    requestId = nil, requestIds = {},
-}
-local adminProbeBySender = {}
 local channelMemberKeys, channelMemberKeysAt = {}, -math.huge
+local channelDisplayIndex
 
 local function invalidateChannelRoster()
-    adminPresence.displayIndex = nil
+    channelDisplayIndex = nil
     channelMemberKeys, channelMemberKeysAt = {}, -math.huge
 end
 
-local function rememberAdminRequestId(requestId)
-    local now = GetTime and GetTime() or 0
-    local count, oldestId, oldestAt = 0, nil, math.huge
-    for id, requestedAt in pairs(adminPresence.requestIds) do
-        if now - requestedAt > ADMIN_PROBE_RESPONSE_LIFETIME then
-            adminPresence.requestIds[id] = nil
-        else
-            count = count + 1
-            if requestedAt < oldestAt then oldestId, oldestAt = id, requestedAt end
-        end
-    end
-    if count >= ADMIN_PROBE_REQUEST_LIMIT and oldestId then adminPresence.requestIds[oldestId] = nil end
-    adminPresence.requestIds[requestId] = now
-end
-
-local function isRecentAdminRequestId(requestId)
-    local requestedAt = adminPresence.requestIds[tostring(requestId or "")]
-    local now = GetTime and GetTime() or 0
-    if type(requestedAt) ~= "number" then return false end
-    local age = now - requestedAt
-    return age <= ADMIN_PROBE_RESPONSE_LIFETIME, math.max(0, age)
-end
-
-local function rememberAdminVersion(name, version, guildName, confirmedProbe)
-    local key = fullNameKey(name)
-    if key == "" then return end
-    version = tostring(version or ""):gsub("[%c%s]", "")
-    if version == "" or #version > 32 then return end
-    adminPresence.versions[key] = {
-        version = version,
-        guildName = tostring(guildName or ""):gsub("[%c]", " "):sub(1, 80),
-        seenAt = time(),
-    }
-    if confirmedProbe or (adminPresence.requestedAt > 0 and time() - adminPresence.requestedAt <= 10) then
-        adminPresence.users[key] = name
-    end
-end
-
--- Admin online-user probe ---------------------------------------------------
-
-local function getAdminRosterAPI()
+local function getChannelRosterAPI()
     if C_ChatInfo and C_ChatInfo.GetChannelRosterInfo then return C_ChatInfo.GetChannelRosterInfo end
     return GetChannelRosterInfo
 end
@@ -588,159 +533,19 @@ local function isIrcChannelDisplayIndex(index)
         and displayName:lower() == CHANNEL_NAME:lower()
 end
 
-local function findAdminChannelDisplayIndex()
+local function findChannelDisplayIndex()
     if not getChannelId() then invalidateChannelRoster(); return nil end
-    if isIrcChannelDisplayIndex(adminPresence.displayIndex) then return adminPresence.displayIndex end
+    if isIrcChannelDisplayIndex(channelDisplayIndex) then return channelDisplayIndex end
     -- Display indexes move when channels are joined, left, or reordered.
     -- Never reuse members from the channel that inherited an old index.
     invalidateChannelRoster()
     if type(GetChannelDisplayInfo) ~= "function" then return nil end
     for index = 1, 50 do
         if isIrcChannelDisplayIndex(index) then
-            adminPresence.displayIndex = index
+            channelDisplayIndex = index
             return index
         end
     end
-end
-
-local function refreshAdminChannelRoster(displayIndex, rosterCount)
-    if not iRC:IsTestAdmin() then return false end
-    if iRC:IsSecretValue(displayIndex) or iRC:IsSecretValue(rosterCount) then return false end
-    local getRosterInfo = getAdminRosterAPI()
-    if not getRosterInfo or not getChannelId() then return false end
-    displayIndex = tonumber(displayIndex) or findAdminChannelDisplayIndex()
-    if not displayIndex then return false end
-    if not isIrcChannelDisplayIndex(displayIndex) then
-        if displayIndex == adminPresence.displayIndex then invalidateChannelRoster() end
-        return false
-    end
-    adminPresence.displayIndex = displayIndex
-    local count = math.max(0, math.floor(tonumber(rosterCount) or 0))
-    if count == 0 then count = 500 end
-    for index = 1, count do
-        local rosterOK, name = pcall(getRosterInfo, displayIndex, index)
-        if rosterOK and not iRC:IsSecretValue(name) and type(name) == "string" and name ~= "" then
-            adminPresence.users[fullNameKey(name)] = name
-        elseif rosterCount == nil then
-            break
-        end
-    end
-    local ownName = iRC:GetPlayerName()
-    if ownName and ownName ~= "" then adminPresence.users[fullNameKey(ownName)] = ownName end
-    return true
-end
-
-local function captureAdminChannelList(message, sender)
-    if not iRC:IsTestAdmin() or adminPresence.requestedAt <= 0
-        or time() - adminPresence.requestedAt > 10 then return end
-    if iRC:IsSecretValue(message) or iRC:IsSecretValue(sender) then return end
-    local captured = false
-    message = tostring(message or "")
-    local function addName(name, allowSpaces)
-        name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
-            :gsub("^%*+", ""):gsub("^%s+", ""):gsub("%s+$", "")
-            :gsub("^%[", ""):gsub("%]$", ""):gsub("[%.;]$", "")
-        name = name:gsub("%s+", " ")
-        local lowerName = name:lower()
-        if name == "" or #name > 80 or name:find("[%c%[%],:|]")
-            or (not allowSpaces and name:find("%s"))
-            or lowerName == CHANNEL_NAME:lower() or lowerName == "channel"
-            or lowerName == "players" or lowerName == "list" or lowerName == "owner"
-            or lowerName == "moderator" then return false end
-        adminPresence.users[fullNameKey(name)] = name
-        return true
-    end
-    for name in message:gmatch("|Hplayer:([^:|]+)") do
-        if addName(name, true) then captured = true end
-    end
-    if not captured then
-        -- Forever may deliver /chatlist as CHAT_MSG_SYSTEM rather than
-        -- CHAT_MSG_CHANNEL_LIST. Accept either one-name lines or the comma-
-        -- separated tail of the channel header while the scan window is open.
-        local plain = message:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-            :gsub("|H.-|h", ""):gsub("|h", "")
-        local listedChannel, listedUsers = plain:match("^%[%d+%.%s*([^%]]+)%]%s*(.*)$")
-        if listedChannel and listedChannel:lower() == CHANNEL_NAME:lower() then
-            for candidate in tostring(listedUsers or ""):gmatch("[^,]+") do
-                if addName(candidate, true) then captured = true end
-            end
-        elseif #plain <= 80 and addName(plain) then
-            captured = true
-        elseif plain:lower():find(CHANNEL_NAME:lower(), 1, true) then
-            local tail = plain:match(":%s*(.+)$")
-            for candidate in tostring(tail or ""):gmatch("[^,]+") do
-                if addName(candidate, true) then captured = true end
-            end
-        end
-    end
-    if not captured and type(sender) == "string" and sender ~= ""
-        and sender:lower() ~= CHANNEL_NAME:lower() and not sender:find("[%s:%[%]]") then
-        adminPresence.users[fullNameKey(sender)] = sender
-    end
-end
-
-function RaceGrid:RequestAdminOnlineUsers()
-    if not iRC:IsTestAdmin() then return false end
-    self:EnsureChannel()
-    local channelId = getChannelId()
-    if not channelId then return false end
-    local now = GetTime and GetTime() or 0
-    if adminPresence.requestId and now - (adminPresence.requestedMonoAt or 0) < ADMIN_PROBE_RETRY_DELAY then
-        refreshAdminChannelRoster()
-        iRC:DebugMsg(string.format("Admin probe %s is still waiting for delayed replies; no duplicate request sent.",
-            tostring(adminPresence.requestId)), 3)
-        return true
-    end
-    local prefixReady = registerPrefix(ADMIN_PREFIX)
-    adminPresence.requestedAt = time()
-    adminPresence.requestedMonoAt = now
-    adminPresence.requestId = string.format("%x%x", time() % 0xFFFFFF, math.floor(GetTime() * 1000) % 0xFFFF)
-    rememberAdminRequestId(adminPresence.requestId)
-    adminPresence.users = {}
-    invalidateChannelRoster()
-    if ListChannelByName then
-        pcall(ListChannelByName, CHANNEL_NAME)
-    elseif SlashCmdList and SlashCmdList.CHATLIST then
-        pcall(SlashCmdList.CHATLIST, CHANNEL_NAME)
-    end
-    refreshAdminChannelRoster()
-    local requestMessage = table.concat({ "ADMIN_PRESENCE_REQUEST", ADMIN_WIRE_VERSION,
-        adminPresence.requestId, tostring(iRC:GetPlayerName() or "") }, SEP)
-    local publicSent = send(ADMIN_PREFIX, requestMessage, "CHANNEL", CHANNEL_NAME)
-    iRC:DebugMsg(string.format("Admin probe %s sent (protocol %s): prefix=%s, channel=%d, public call=%s.",
-        adminPresence.requestId, ADMIN_WIRE_VERSION,
-        tostring(prefixReady == true), channelId, tostring(publicSent == true)), 3)
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.5, refreshAdminChannelRoster)
-        C_Timer.After(1.5, refreshAdminChannelRoster)
-    end
-    return true
-end
-
-function RaceGrid:GetAdminOnlineUsers()
-    if not iRC:IsTestAdmin() then return {}, { total = 0, known = 0, versions = {} } end
-    refreshAdminChannelRoster()
-    local rows, versionCounts, known = {}, {}, 0
-    for key, name in pairs(adminPresence.users) do
-        local observed = adminPresence.versions[key]
-        local version = observed and observed.version or nil
-        if key == fullNameKey(iRC:GetPlayerName()) then
-            version = tostring(iRC.Version or "Unknown")
-            observed = observed or { guildName = GetGuildInfo and GetGuildInfo("player") or "" }
-        end
-        if version and version ~= "" then
-            known = known + 1
-            versionCounts[version] = (versionCounts[version] or 0) + 1
-        end
-        rows[#rows + 1] = { name = name, version = version, guildName = observed and observed.guildName or "" }
-    end
-    table.sort(rows, function(a, b) return string.lower(a.name) < string.lower(b.name) end)
-    return rows, {
-        total = #rows,
-        known = known,
-        versions = versionCounts,
-        requestedAt = adminPresence.requestedAt,
-    }
 end
 
 local function hideChannelFromChatWindows(channelName)
@@ -785,8 +590,8 @@ function RaceGrid:GetLayerChannelTarget()
 end
 
 local function getChannelMemberNames()
-    local getRosterInfo = getAdminRosterAPI()
-    local displayIndex = findAdminChannelDisplayIndex()
+    local getRosterInfo = getChannelRosterAPI()
+    local displayIndex = findChannelDisplayIndex()
     if not getRosterInfo or not displayIndex then return {} end
 
     local ownKey = fullNameKey(iRC:GetPlayerName())
@@ -805,7 +610,7 @@ local function getChannelMemberNames()
 end
 
 function RaceGrid:IsKnownChannelMember(name)
-    if not findAdminChannelDisplayIndex() then return false end
+    if not findChannelDisplayIndex() then return false end
     local now = GetTime and GetTime() or 0
     if now - channelMemberKeysAt >= 5 then
         local refreshed = {}
@@ -1851,40 +1656,6 @@ local function storeIncomingReport(report)
     return stored
 end
 
-function RaceGrid:ClearCachedReportsForTesting()
-    if not iRC:IsTestAdmin() then return nil end
-    local servers = iRCDB and iRCDB.globalRaceGrid and iRCDB.globalRaceGrid.servers
-    local removed = 0
-    if type(servers) == "table" then
-        for _, serverStore in pairs(servers) do
-            if type(serverStore) == "table" then
-                if type(serverStore.guildReports) == "table" then
-                    for _ in pairs(serverStore.guildReports) do removed = removed + 1 end
-                end
-                serverStore.guildReports = {}
-                serverStore.guildActivity = {}
-            end
-        end
-    end
-    wipe(reportWorkQueue)
-    reportWorkHead, reportWorkTail = 1, 0
-    wipe(reportWorkByKey)
-    reportWorkDirty = false
-    wipe(cacheChunkWorkQueue)
-    cacheChunkWorkHead, cacheChunkWorkTail = 1, 0
-    wipe(cacheSendQueue)
-    cacheSendHead, cacheSendTail = 1, 0
-    wipe(incomingChunks)
-    wipe(completedChannelPackages)
-    wipe(incomingCacheTransfers)
-    wipe(cacheRequests)
-    wipe(cacheRequestBySender)
-    wipe(pendingPublicDetails)
-    setCacheUpdating(false)
-    if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
-    return removed
-end
-
 -- Cached-report offer/request protocol -------------------------------------
 
 local activeDirectoryScope
@@ -1893,7 +1664,7 @@ function RaceGrid:CheckRuleset()
     if scope == activeDirectoryScope then return scope end
     activeDirectoryScope = scope
     -- Only transient directory work is discarded. Each saved ruleset cache
-    -- remains intact, and unrelated layer/admin routes keep their versions.
+    -- remains intact, and unrelated layer routes keep their versions.
     for _, queue in ipairs({ reportWorkQueue, reportWorkByKey, cacheChunkWorkQueue, cacheSendQueue,
         cacheRequests, observedCacheOffers, offeredCachePayloads, incomingCacheTransfers,
         cacheRequestBySender, pendingPublicDetails }) do wipe(queue) end
@@ -2327,46 +2098,6 @@ handleMessage = function(prefix, message, sender, distribution, queued, channelT
         return
     end
     local parts = publicParts or split(message)
-    if parts[1] == "ADMIN_PRESENCE_REQUEST" and distribution == "CHANNEL" then
-        local requestId, requester = tostring(parts[3] or ""), tostring(parts[4] or "")
-        local requestVersion = tostring(parts[2] or "")
-        iRC:DebugMsg(string.format("Admin probe request received from %s (protocol %s, request %s, via %s).",
-            tostring(sender), requestVersion, requestId, tostring(distribution)), 3)
-        if requestVersion == ADMIN_WIRE_VERSION
-            and requestId:match("^[0-9a-f]+$") and #requestId <= 24
-            and iRC:NormalizeName(requester) == iRC:NormalizeName(sender) then
-            local senderKey, now = fullNameKey(sender), GetTime and GetTime() or 0
-            if not adminProbeBySender[senderKey] or now - adminProbeBySender[senderKey] >= 30 then
-                adminProbeBySender[senderKey] = now
-                local guildName = GetGuildInfo and GetGuildInfo("player") or ""
-                local responseSent = send(ADMIN_PREFIX, table.concat({ "ADMIN_PRESENCE_RESPONSE", requestVersion, requestId,
-                    tostring(iRC.Version or "Unknown"), tostring(guildName or ""):gsub("[%c]", " "):sub(1, 80) }, SEP),
-                    "WHISPER", sender)
-                iRC:DebugMsg(string.format("Admin probe response to %s for request %s: %s.",
-                    tostring(sender), requestId, responseSent and "sent" or "failed"), 3)
-            else
-                iRC:DebugMsg(string.format("Admin probe request %s from %s ignored by the response cooldown.",
-                    requestId, tostring(sender)), 3)
-            end
-        else
-            iRC:DebugMsg(string.format("Admin probe request from %s rejected (protocol=%s, requester=%s).",
-                tostring(sender), requestVersion, requester), 3)
-        end
-        return
-    elseif parts[1] == "ADMIN_PRESENCE_RESPONSE" and distribution == "WHISPER" then
-        local recentRequest, responseAge = isRecentAdminRequestId(parts[3])
-        if iRC:IsTestAdmin() and tostring(parts[2] or "") == ADMIN_WIRE_VERSION
-            and recentRequest then
-            rememberAdminVersion(sender, parts[4], parts[5], true)
-            iRC:DebugMsg(string.format("Admin probe response accepted from %s: iRC %s, request %s, %.1fs delay.",
-                tostring(sender), tostring(parts[4] or "Unknown"), tostring(parts[3] or ""), responseAge or 0), 3)
-        elseif iRC:IsTestAdmin() then
-            iRC:DebugMsg(string.format("Admin probe response from %s rejected (protocol=%s, stale request=%s, latest=%s).",
-                tostring(sender), tostring(parts[2] or ""), tostring(parts[3] or ""),
-                tostring(adminPresence.requestId or "")), 3)
-        end
-        return
-    end
     if parts[1] and parts[1]:match("^CACHE_") and handleCacheMessage(parts, sender, distribution) then return end
     if parts[1] == "GUILD_DESC" and parts[2] == WIRE_VERSION then
         local timestamp, editedBy, value = tonumber(parts[3]), tostring(parts[4] or ""), tostring(parts[5] or "")
@@ -2459,7 +2190,6 @@ handleMessage = function(prefix, message, sender, distribution, queued, channelT
     -- canonical character-name form without weakening the sender check.
     if not report or isMutedOlympusGuild(report.guildName)
         or iRC:NormalizeName(report.name) ~= iRC:NormalizeName(sender) then return end
-    rememberAdminVersion(sender, report.addonVersion, report.guildName)
     if distribution == "CHANNEL" then
         local ownGuildName = GetGuildInfo and GetGuildInfo("player")
         if ownGuildName and normalizeGuildName(report.guildName) == normalizeGuildName(ownGuildName)
@@ -2587,12 +2317,8 @@ for _, event in ipairs({ "ACTIVE_GAME_MODE_UPDATED", "GAME_RULES_CHANGED" }) do
 end
 frame:RegisterEvent("CHAT_MSG_ADDON")
 frame:RegisterEvent("CHAT_MSG_CHANNEL")
-frame:RegisterEvent("CHAT_MSG_SYSTEM")
 if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("CHANNEL_ROSTER_UPDATE") then
     frame:RegisterEvent("CHANNEL_ROSTER_UPDATE")
-end
-if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("CHAT_MSG_CHANNEL_LIST") then
-    frame:RegisterEvent("CHAT_MSG_CHANNEL_LIST")
 end
 if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("CHANNEL_UI_UPDATE") then
     frame:RegisterEvent("CHANNEL_UI_UPDATE")
@@ -2601,16 +2327,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= iRC.Name then return end
         local gridReady = registerPrefix(GRID_PREFIX)
-        local adminReady = registerPrefix(ADMIN_PREFIX)
         local layerReady
         if not iRC.LayerDetectionUnavailable then
             layerReady = registerPrefix(LAYER_PREFIX)
             registerPrefix("LayerSwap")
         end
-        iRC:DebugMsg(string.format("Comms initialized: %s/%s=%s, %s/%s=%s, %s/%s=%s.",
+        iRC:DebugMsg(string.format("Comms initialized: %s/%s=%s, %s/%s=%s.",
             GRID_PREFIX, WIRE_VERSION, tostring(gridReady == true),
-            LAYER_PREFIX, LAYER_WIRE_VERSION, tostring(layerReady == true),
-            ADMIN_PREFIX, ADMIN_WIRE_VERSION, tostring(adminReady == true)), 3)
+            LAYER_PREFIX, LAYER_WIRE_VERSION, tostring(layerReady == true)), 3)
     elseif event == "PLAYER_LOGIN" then
         invalidateChannelRoster()
         channelJoinStartedAt = GetTime and GetTime() or 0
@@ -2644,12 +2368,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
             RaceGrid:ScheduleChannelJoin(3)
         end
     elseif event == "CHANNEL_ROSTER_UPDATE" then
-        local displayIndex, rosterCount = ...
         invalidateChannelRoster()
         if iRC.LayerSync then iRC.LayerSync:OnChannelReady() end
-        if adminPresence.requestedAt > 0 and time() - adminPresence.requestedAt <= 10 then
-            refreshAdminChannelRoster(displayIndex, rosterCount)
-        end
     elseif event == "CHAT_MSG_ADDON" then
         local prefix, message, distribution, sender = ...
         if iRC:HasSecretValues(prefix, message, distribution, sender) then return end
@@ -2669,8 +2389,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if not validatePacketProtocol(prefix, message, sender, distribution) then return end
         if not iRC:AcceptIncomingAddonTraffic(prefix, message, distribution, sender, scope) then return end
         handleMessage(prefix, message, sender, distribution, nil, channelTarget)
-    elseif event == "CHAT_MSG_CHANNEL_LIST" or event == "CHAT_MSG_SYSTEM" then
-        captureAdminChannelList(...)
     elseif event == "CHAT_MSG_CHANNEL" then
         local message, sender = ...
         local channelName = select(9, ...)
@@ -2685,8 +2403,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
             if publicPrefix == GRID_PREFIX then RaceGrid:CheckRuleset() end
             if not iRC:AcceptIncomingAddonTraffic(publicPrefix, message, "CHANNEL", sender, scope .. "-wire") then return end
             local decoded = decodeChannelWire(publicPrefix, message, sender)
-            -- Same-guild reports are already assembled locally. Admin
-            -- presence probes still need to reach every channel member.
+            -- Same-guild reports are already assembled locally.
             if decoded and validatePacketProtocol(publicPrefix, decoded, sender, "CHANNEL")
                 and iRC:AcceptIncomingAddonTraffic(publicPrefix, decoded, "CHANNEL", sender, scope .. "-channel")
                 and (not isOwnGuildSender(sender) or not decoded:match("^GUILD_")) then

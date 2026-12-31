@@ -17,6 +17,7 @@ local presenceConnection, reviewTicket, reviewAt, selectedOfficer
 local PROBE_INTERVAL, PROBE_ATTEMPTS, CONFIRMATION_WINDOW, LOGIN_GRACE = 15, 3, 45, 60
 local sessionStartedAt = time()
 local guildRosterSnapshot, guildRosterSnapshotValid, guildRosterSnapshotKey = {}, false, nil
+local nativeGuildRanks, nativeGuildRanksValid = {}, false
 local confirmedRankChanges = {}
 local CONFIRMED_RANK_OVERRIDE_LIFETIME = 15
 local memberRows, memberRowsConnection, memberRowsIndex, memberRowsRoster, memberRowsExpiries
@@ -80,6 +81,14 @@ end
 
 function iRC:InvalidateGuildRosterSnapshot()
     guildRosterSnapshotValid = false
+    nativeGuildRanksValid = false
+end
+
+function iRC:GetCachedNativeGuildRank(wanted)
+    if nativeGuildRanksValid and guildRosterSnapshotKey == self:GetGuildKey() then
+        return nativeGuildRanks[wanted], true
+    end
+    return nil, false
 end
 
 local ROSTER_MEMBER_FIELDS = {
@@ -194,9 +203,9 @@ end
 function iRC:GetGuildRosterSnapshot()
     local guildKey = self:GetGuildKey()
     if guildRosterSnapshotValid and guildKey == guildRosterSnapshotKey then return guildRosterSnapshot, false end
-    guildRosterSnapshotValid = false
+    guildRosterSnapshotValid, nativeGuildRanksValid = false, false
     local previousSnapshot = guildKey == guildRosterSnapshotKey and guildRosterSnapshot or {}
-    local snapshot = {}
+    local snapshot, rankSnapshot = {}, {}
     local nativeMembers = self.RosterRaces and self.RosterRaces:GetNativeMembers(self:GetConnection())
     local count = GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers(true) or 0
     for index = 1, count do
@@ -204,6 +213,11 @@ function iRC:GetGuildRosterSnapshot()
             _, _, _, _, _, guid = GetGuildRosterInfo(index)
         if name then
             local nameKey = self:NormalizeName(name)
+            -- Authorization uses only raw server ranks. Confirmed rank
+            -- previews used by the roster UI must never grant permissions.
+            if nameKey ~= "" and not self:IsSecretValue(rankIndex) and type(rankIndex) == "number" and rankIndex >= 0 then
+                rankSnapshot[nameKey] = rankIndex
+            end
             local native = nativeMembers and not self:IsSecretValue(guid) and nativeMembers.byGuid[guid]
             if not native and nativeMembers and not self:IsSecretValue(guid)
                 and (guid == nil or guid == "") then native = nativeMembers.byName[nameKey] end
@@ -273,6 +287,7 @@ function iRC:GetGuildRosterSnapshot()
     -- An empty result during initial guild loading is not authoritative; keep
     -- retrying until WoW supplies the roster or confirms that we have no guild.
     guildRosterSnapshotValid = #snapshot > 0 or not inGuildConnection
+    nativeGuildRanks, nativeGuildRanksValid = rankSnapshot, guildRosterSnapshotValid
     if self.RosterRaces then self.RosterRaces:Reconcile(self:GetConnection(), snapshot) end
     return guildRosterSnapshot, snapshotChanged, zonesChanged
 end
@@ -351,35 +366,24 @@ end
 function iRC:IsPresenceNotificationLeader()
     local connection = self:GetConnection()
     if not connection or connection.active ~= true or connection.rulesBootstrap == true then return false end
-    -- Notification leadership must follow the real guild roster. Testing
-    -- overrides may unlock configuration, but they cannot grant access to
-    -- officer chat or displace an actual authorized iRC officer client.
-    local ownRankIndex
-    if GetGuildInfo then
-        local _, _, playerRankIndex = GetGuildInfo("player")
-        ownRankIndex = playerRankIndex
-    end
+    -- Officer notifications use native ranks, including when a roster row is
+    -- displaying a recently confirmed rank change.
+    local ownRankIndex = self:GetPlayerGuildRankIndex()
     local ownName = self:NormalizeName(self:GetPlayerName())
     local roster = self:GetGuildRosterSnapshot()
-    if type(ownRankIndex) ~= "number" then
-        for _, member in ipairs(roster) do
-            if self:NormalizeName(member.name) == ownName then ownRankIndex = member.rankIndex; break end
-        end
-    end
-    -- Use real guild ranks or an explicit member permission. A local testing
-    -- override may open settings, but it must not elect an officer-chat sender.
+    -- Use the same verified guild permissions as every other officer action.
     local function canNotify(name, rankIndex)
-        if type(rankIndex) ~= "number" then return false end
-        local entry = connection.memberPermissions and connection.memberPermissions[self:NormalizeName(name)]
-        return self:GuildRankHasPermission(rankIndex, "presence")
-            or entry and entry.permissions and entry.permissions.presence == true
+        if type(rankIndex) ~= "number" or self:IsSecretValue(rankIndex) or rankIndex < 0 then return false end
+        return self:GuildRankHasPermission(rankIndex, "presence", connection)
+            or self:GetGuildMemberPermission(name, "presence", connection)
     end
     if not canNotify(self:GetPlayerName(), ownRankIndex) then return false end
     local candidate = { name = self:GetPlayerName(), rankIndex = ownRankIndex }
     local now, sessionStartedAt = time(), self.ConnectionSessionStartedAt or 0
     for _, member in ipairs(roster) do
-        local name, rankIndex, online = member.name, member.rankIndex, member.online
+        local name, online = member.name, member.online
         if name and online and self:NormalizeName(name) ~= ownName then
+            local rankIndex = self:GetGuildMemberRankIndex(name)
             local profile = connection.members[self:NormalizeName(name)]
             local lastSeen = profile and tonumber(profile.lastSeen)
             -- Only direct, current-session iRC profiles can participate in
@@ -411,10 +415,6 @@ local function announcePresenceMismatch(member, verification, escalated)
         return true, true
     end
     verification = liveVerification
-    if iRC:SuppressesPresenceWarnings() then
-        iRC:DebugMsg(iRC:Text("PRESENCE_WARNING_SUPPRESSED", iRC:FormatPlayerName(member.name)), 3)
-        return true
-    end
     local reason = verification.label or iRC:Text("PRESENCE_NO_LIVE_RESPONSE")
     local displayName = iRC:FormatPlayerName(member.name)
     local officerMessage = escalated
@@ -455,10 +455,6 @@ function iRC:CheckPresenceMismatches()
         if connection and connection.newMemberChecks then
             if wipe then wipe(connection.newMemberChecks) else connection.newMemberChecks = {} end
         end
-        return
-    end
-    if self:SuppressesPresenceWarnings() then
-        self:ResetPresenceNotificationChecks()
         return
     end
     if presenceConnection ~= connection then
@@ -564,7 +560,7 @@ function iRC:CheckPresenceMismatches()
                                 reportedPresenceMismatches[key] = { reportedAt = now, escalated = false }
                                 self:DebugMsg(self:Text("PRESENCE_MISMATCH", self:FormatPlayerName(member.name), verification.label or ""), 2)
                                 if connection.newMemberChecks[id] and not connection.newMemberWelcomeNotices[id] and SendChatMessage
-                                    and self:IsPresenceNotificationLeader() and not self:SuppressesPresenceWarnings()
+                                    and self:IsPresenceNotificationLeader()
                                     and self:IsNewMemberWelcomeEnabled() then
                                     connection.newMemberWelcomeNotices[id] = now
                                     self:QueueEnforcementNotification("GUILD",
@@ -899,6 +895,9 @@ frame:SetScript("OnEvent", function(_, event, clubId)
         refreshVisibleMemberZones()
     elseif event == "GUILD_ROSTER_UPDATE" or event:match("^CLUB_MEMBER")
         or event == "PLAYER_REGEN_ENABLED" and iRC.RosterRaces and iRC.RosterRaces:NeedsNativeRefresh() then
+        -- Revoke cached authorization immediately; the visual roster can
+        -- still coalesce updates without granting a stale rank during that time.
+        nativeGuildRanksValid = false
         if iRC.RosterRaces then iRC.RosterRaces:InvalidateNativeMembers() end
         if rosterUpdateTicket then return end
         local ticket = {}

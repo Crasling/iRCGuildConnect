@@ -1,16 +1,16 @@
 -- Exercise exception permissions and real send/receive packets without a game.
-local now, ownRank = 1800000000, 0
+local now, ownRank, ownName = 1800000000, 0, "Guild Master"
 local frames, sent = {}, {}
 local roster = {
-    { name = "Local Member", rank = 0 }, { name = "Guild Master", rank = 0 },
+    { name = "Local Member", rank = 5 }, { name = "Guild Master", rank = 0 },
     { name = "Review Officer", rank = 1 }, { name = "Ordinary Member", rank = 5 },
 }
 function time() return now end
 function GetTime() return now end
 function GetBuildInfo() return "1.60.1", "70790", "", 16001 end
 function GetRealmName() return "Realm" end
-function GetUnitName() return "Local Member" end
-function UnitName() return "Local", "Member" end
+function GetUnitName() return ownName end
+function UnitName() return ownName end
 function UnitGUID() return "Player-1-local" end
 function UnitLevel() return 20 end
 function UnitRace() return "Undead", "SCOURGE" end
@@ -19,7 +19,7 @@ function GetGuildInfo() return "Test Guild", "Rank", ownRank end
 function GetNumGuildMembers() return #roster end
 function GetGuildRosterInfo(index)
     local row = roster[index]
-    return row.name, "Rank", index == 1 and ownRank or row.rank, 20, "Warlock", nil, nil, nil, true,
+    return row.name, "Rank", row.name == ownName and ownRank or row.rank, 20, "Warlock", nil, nil, nil, true,
         nil, "WARLOCK", nil, nil, nil, nil, nil, "Player-1-" .. index
 end
 function CreateFrame()
@@ -58,6 +58,7 @@ local function fields(message)
 end
 local function setRank(rank)
     ownRank = rank
+    ownName = rank == 0 and "Guild Master" or "Local Member"
     iRC:InvalidateGuildRosterSnapshot()
 end
 local settings = iRC:GetGuildFoundTradeExceptionSettings()

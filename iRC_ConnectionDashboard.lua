@@ -727,7 +727,7 @@ local function openMemberManagementMenu(frame, member)
         local hasViolationMessage = not button.violationOnly or ruleViolationWhisper(member) ~= nil
         local shown = hasViolationMessage and (not button.permission or iRC:HasGuildPermission(button.permission))
             and (not button.gmOnly or iRC:HasGuildPermission("verification"))
-            and (not button.maxLevelOnly or guildFoundDecisionAllowed or iRC:IsTestAdminGuildMaster())
+            and (not button.maxLevelOnly or guildFoundDecisionAllowed)
         button:SetShown(shown)
         if shown then
             local eligible = not button.maxLevelOnly or guildFoundDecisionAllowed

@@ -7,7 +7,6 @@ local addon = {
     Name = "iRC",
     NormalizeName = function(_, name) return name:lower() end,
     GetPlayerName = function() return characterName end,
-    IsTestAdmin = function() return characterName == "Crasling Mordaine" end,
     IsGuildFoundEconomyActive = function() return monitoringActive end,
     IsGuildConnectionActive = function() return false end,
     IsLowTrafficMode = function() return false end,
@@ -478,16 +477,16 @@ assert(logs[#logs]:find("without a pending iRC request", 1, true),
     "debug output distinguishes replies when iRC has not requested played time")
 sync = session(10, nil, true, "Crasling Mordaine")
 fire("PLAYER_LOGIN"); advance(6)
-assert(notices[#notices]:find("Playtime check #1 started by iRC", 1, true),
-    "a configured admin sees iRC's playtime request without Debug Mode")
+assert(#notices == 1,
+    "the former admin receives the same normal output as everyone else")
 fire("TIME_PLAYED_MSG", 100, 10)
-assert(notices[#notices]:find("Playtime reply during iRC check #1", 1, true),
-    "a configured admin can match the playtime reply to the pending check")
+assert(#notices == 1,
+    "the former admin receives no special playtime reply notice")
 sync = session(10, nil, false, "Crasling Mordaine")
 fire("PLAYER_LOGIN"); advance(6)
 fire("TIME_PLAYED_MSG", 100, 10)
 assert(#notices == 0,
-    "iRC does not print admin notices for playtime replies it did not request")
+    "iRC does not print notices for playtime replies it did not request")
 sync = session(10, nil, true, "Checkpoint Tester")
 fire("PLAYER_LOGIN"); advance(6)
 assert(#notices == 1, "ordinary members see no playtime diagnostic notices")

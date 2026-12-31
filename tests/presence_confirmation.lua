@@ -213,10 +213,8 @@ db.active = false; advance(60)
 assert(#notices == 0, "guild deactivation cancels pending notices")
 
 reset(true)
-iRC.TestAdminName = "Bofficer-Soulseeker"
 iRC:GetSettings().suppressPresenceWarnings = true
 iRC:CheckPresenceMismatches(); advance(60)
-assert(#notices == 0, "test admin warning suppression blocks officer, whisper, and guild messages")
+assert(#notices == 2, "a retired warning-suppression preference does not stop normal guild enforcement")
 iRC:GetSettings().suppressPresenceWarnings = false
-iRC.TestAdminName = nil
 print("Presence confirmation tests passed: three-probe confirmation, reload grace, late iRC replies, offline/relogin, welcome, escalation, officer handoff and unavailable transport.")

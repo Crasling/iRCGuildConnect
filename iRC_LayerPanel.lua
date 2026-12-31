@@ -10,12 +10,13 @@ local QUERY, REPLY, RESULT = "SHARD_CHECK_REQUEST", "SHARD_CHECK_REPLY", "SHARD_
 local GROUP_CHECK_COOLDOWN, HOVER_CHECK_COOLDOWN, CHECK_WINDOW = 15, 3, 5
 local PEER_CHECK_COOLDOWN = 30
 local INVITE_WINDOW, SWAP_WINDOW = 10, 120
+local POST_SWAP_DECLINE_WINDOW = 5
 local ZONE_SWAP_LIMIT, ZONE_SWAP_WINDOW = 10, 3600
 local HOME_PARTY = LE_PARTY_CATEGORY_HOME or 1
 local layerSwapName = "|cff7fd4ffLayerSwap" .. iRC.Colors.Reset .. iRC.Colors.iRC
 local nextGroupCheckAt, nextHoverCheckAt, nextRequest = 0, 0, 0
 local pending, awaitingResult, nextPeerCheckAt = {}, {}, {}
-local swapRequest
+local swapRequest, postSwap
 local hostOffLoginScheduled, hostOffAfterShardPending, hostOffCheckQueued
 
 local function readValue(callback, ...)
@@ -163,6 +164,7 @@ function panel:RequestSwap(mapID)
     -- instead offer General on a retry, and its guild command can draft chat.
     local ok = pcall(command, "swap")
     if ok and newRequest then
+        postSwap = nil
         swapRequest = { inviteUntil = now + INVITE_WINDOW, transferUntil = now + SWAP_WINDOW }
     elseif not ok then
         printSwapStatus("LAYER_SWAP_FAILED", layerSwapName)
@@ -170,7 +172,53 @@ function panel:RequestSwap(mapID)
     return ok
 end
 
+local function completeSwapLeave(cleanup)
+    if postSwap ~= cleanup or cleanup.declineUntil then return end
+    if GetTime() > cleanup.leaveUntil then
+        postSwap = nil
+        return
+    end
+    cleanup.declineUntil = GetTime() + POST_SWAP_DECLINE_WINDOW
+end
+
+local function handleExtraSwapInvite(questSession)
+    local cleanup = postSwap
+    if not cleanup then return false end
+    if not cleanup.declineUntil and readValue(IsInGroup) == false then completeSwapLeave(cleanup) end
+    if postSwap ~= cleanup or not cleanup.declineUntil or GetTime() > cleanup.declineUntil then
+        if cleanup.declineUntil or GetTime() > cleanup.leaveUntil then postSwap = nil end
+        return false
+    end
+
+    -- DeclineGroup operates on the current invitation. Replace the token when
+    -- another invite arrives, or clear it if the new invite is for quest sync.
+    cleanup.pendingInvite = nil
+    if iRC:IsSecretValue(questSession) or questSession == true then return true end
+    if type(DeclineGroup) ~= "function" or not (C_Timer and C_Timer.After) then return true end
+    local invite = {}
+    cleanup.pendingInvite = invite
+    C_Timer.After(0, function()
+        if postSwap ~= cleanup or cleanup.pendingInvite ~= invite then return end
+        cleanup.pendingInvite = nil
+        if GetTime() > cleanup.declineUntil or readValue(IsInGroup) ~= false
+            or readValue(IsInInstance) ~= false or iRC:IsCombatTrafficBlocked()
+            or not invitePopupVisible() then return end
+
+        local ok, declined = pcall(DeclineGroup)
+        if not ok or iRC:IsSecretValue(declined) or declined == false then return end
+        if postSwap == cleanup and not cleanup.pendingInvite and type(StaticPopup_Hide) == "function" then
+            pcall(StaticPopup_Hide, "PARTY_INVITE")
+        end
+        if not cleanup.reported then
+            cleanup.reported = true
+            printSwapStatus("LAYER_SWAP_DECLINED_EXTRA")
+        end
+    end)
+    return true
+end
+
 function panel:OnPartyInvite(name, guid, questSession)
+    if handleExtraSwapInvite(questSession) then return end
     local request = swapRequest
     if not request or request.inviter or GetTime() > request.inviteUntil then return end
     if request.pendingInvite then
@@ -202,6 +250,7 @@ end
 
 function panel:OnPartyInviteCancelled()
     if swapRequest then swapRequest.pendingInvite = nil end
+    if postSwap then postSwap.pendingInvite = nil end
 end
 
 local function inviterIsInParty(inviter)
@@ -213,6 +262,7 @@ local function inviterIsInParty(inviter)
 end
 
 function panel:OnGroupJoined(category)
+    postSwap = nil
     local request = swapRequest
     if not request then return end
     if not request.inviter or request.joined or GetTime() > request.joinUntil
@@ -229,7 +279,10 @@ function panel:OnGroupJoined(category)
     end)
 end
 
-function panel:OnGroupLeft()
+function panel:OnGroupLeft(category)
+    if postSwap and not iRC:IsSecretValue(category) and category == HOME_PARTY then
+        completeSwapLeave(postSwap)
+    end
     swapRequest = nil
     self:RecheckHostOffAfterShard()
 end
@@ -253,7 +306,14 @@ function panel:OnShardTransfer()
         local leaveParty = C_PartyInfo and C_PartyInfo.LeaveParty or LeaveParty
         if type(leaveParty) == "function" then
             printSwapStatus("LAYER_SWAP_LEAVING")
-            pcall(leaveParty, HOME_PARTY)
+            local cleanup = { leaveUntil = GetTime() + POST_SWAP_DECLINE_WINDOW }
+            postSwap = cleanup
+            local ok, left = pcall(leaveParty, HOME_PARTY)
+            if not ok or iRC:IsSecretValue(left) or left == false then
+                if postSwap == cleanup then postSwap = nil end
+            elseif readValue(IsInGroup) == false then
+                completeSwapLeave(cleanup)
+            end
         end
     end)
 end
@@ -303,6 +363,22 @@ end
 
 function panel:RecheckHostOffAfterShard()
     if hostOffAfterShardPending then queueHostOffCheck() end
+end
+
+function panel:PruneExpired(now)
+    local current = reader.reading
+    for _, checks in ipairs({ nextPeerCheckAt, awaitingResult }) do
+        for key, check in pairs(checks) do
+            if check.reading ~= current or now >= check.expiresAt then checks[key] = nil end
+        end
+    end
+    for key, check in pairs(pending) do
+        if check.reading ~= current then pending[key] = nil end
+    end
+    if swapRequest and (now >= swapRequest.transferUntil or (not swapRequest.inviter and now >= swapRequest.inviteUntil)) then
+        swapRequest = nil
+    end
+    if postSwap and now >= (postSwap.declineUntil or postSwap.leaveUntil) then postSwap = nil end
 end
 
 local function send(kind, distribution, mapId, request, number, recipient, target)

@@ -888,13 +888,9 @@ local function getGuildRankCount()
     return highest + 1
 end
 
-local function isRankActionEligible(member, action, testAdminPreview)
+local function isRankActionEligible(member, action)
     if not member or type(member.rankIndex) ~= "number"
         or iRC:NormalizeName(member.name) == iRC:NormalizeName(iRC:GetPlayerName()) then return false end
-    if testAdminPreview == true and iRC:IsTestAdminGuildMaster() then
-        return action == "PROMOTE" and member.rankIndex > 0
-            or action == "DEMOTE" and member.rankIndex < getGuildRankCount() - 1
-    end
     local ownRank = getNativeGuildRank()
     if type(ownRank) ~= "number" or member.rankIndex <= ownRank then return false end
     if action == "PROMOTE" then return member.rankIndex > ownRank + 1 end
@@ -902,10 +898,10 @@ local function isRankActionEligible(member, action, testAdminPreview)
     return false
 end
 
-local function getRankActionMembers(rankIndex, action, testAdminPreview)
+local function getRankActionMembers(rankIndex, action)
     local members = {}
     for _, member in ipairs(iRC:GetGuildRosterSnapshot()) do
-        if member.rankIndex == rankIndex and isRankActionEligible(member, action, testAdminPreview) then
+        if member.rankIndex == rankIndex and isRankActionEligible(member, action) then
             members[#members + 1] = member
         end
     end
@@ -913,20 +909,19 @@ local function getRankActionMembers(rankIndex, action, testAdminPreview)
     return members
 end
 
-local function getEligibleInactiveMembers(threshold, testAdminPreview, excludedRank, excludeAlts)
+local function getEligibleInactiveMembers(threshold, excludedRank, excludeAlts)
     threshold = math.max(0, math.min(9999, math.floor(tonumber(threshold) or 30)))
     excludedRank = type(excludedRank) == "number" and excludedRank or nil
     local members = {}
     local selfKey = iRC:NormalizeName(iRC:GetPlayerName())
     local ownRank = getNativeGuildRank()
-    local preview = testAdminPreview == true and iRC:IsTestAdminGuildMaster()
-    if not preview and type(ownRank) ~= "number" then return members end
+    if type(ownRank) ~= "number" then return members end
     for _, member in ipairs(iRC:GetGuildRosterSnapshot()) do
         if not member.online and tonumber(member.lastOnlineDays) and member.lastOnlineDays >= threshold
             and iRC:NormalizeName(member.name) ~= selfKey
             and not (excludedRank and type(member.rankIndex) == "number" and member.rankIndex <= excludedRank)
             and not (excludeAlts == true and iRC.Identity and iRC.Identity:IsAlt(member.name))
-            and (preview or type(member.rankIndex) == "number" and member.rankIndex > ownRank) then
+            and type(member.rankIndex) == "number" and member.rankIndex > ownRank then
             members[#members + 1] = member
         end
     end
@@ -1332,7 +1327,7 @@ local function createGuildMemberMenu(parent, showProfile, assignAltPopup)
         bank.text:SetText(registered and identity:IsPersonalBank(profile.name)
             and "Remove Personal Bank Alt" or "Set as Personal Bank Alt")
         remove.available = registered and not isMain
-        assign.available = identity and (iRC:IsTestAdmin() == true or iRC:IsGuildMaster() == true
+        assign.available = identity and (iRC:IsGuildMaster() == true
             or (iRC:IsGuildConnectionActive() == true and iRC:HasGuildPermission("identity") == true))
         clear.available = assign.available and identity:GetManagedAssignment(profile.name) ~= nil
         layout()
@@ -1482,7 +1477,7 @@ function UI:Create()
         removeMemberConfirm.targetRank = nil
         removeMemberConfirm.removeAll = nil
         removeMemberConfirm.linkedRemoval = nil
-        removeMemberConfirm.testPreview = nil
+
         removeMemberConfirm:Hide()
     end)
     removeMemberConfirm.accept = makeRemoveConfirmButton("Remove member", 190)
@@ -1560,9 +1555,9 @@ function UI:Create()
         self.menu:SetShown(not self.menu:IsShown())
         if self.menu:IsShown() then self.menu:Raise() end
     end)
-    function removeMemberConfirm:SetRankTargets(sourceRank, action, testPreview)
+    function removeMemberConfirm:SetRankTargets(sourceRank, action)
         local minimumRank, maximumRank = 0, getGuildRankCount() - 1
-        if action == "PROMOTE" and not testPreview then
+        if action == "PROMOTE" then
             local ownRank = getNativeGuildRank()
             minimumRank = type(ownRank) == "number" and ownRank + 1 or sourceRank - 1
         end
@@ -1864,12 +1859,7 @@ function UI:Create()
     removalQueue.combatBlocker:SetPoint("CENTER", removalQueue.remove, "CENTER", 0, 0)
     removalQueue.combatBlocker:SetFrameLevel(removalQueue.remove:GetFrameLevel() + 10)
     removalQueue.combatBlocker:Hide()
-    removalQueue.testRemove = makeQueueButton("Simulate removal", 245, false)
-    removalQueue.testRemove:SetPoint("CENTER", removalQueue.remove, "CENTER", 0, 0)
-    removalQueue.testRemove:SetFrameLevel(removalQueue.remove:GetFrameLevel() + 20)
-    removalQueue.testRemove:SetBackdropColor(0.12, 0.075, 0.025, 1)
-    removalQueue.testRemove:SetBackdropBorderColor(0.85, 0.58, 0.16, 1)
-    removalQueue.testRemove:Hide()
+
     addQueueMemberList(removalQueue)
 
     local advanceRemovalQueue
@@ -1932,7 +1922,7 @@ function UI:Create()
         return true
     end
 
-    local function findQueueCandidate(name, threshold, testPreview, excludedRank, excludeAlts, allowLinkedRemoval)
+    local function findQueueCandidate(name, threshold, excludedRank, excludeAlts, allowLinkedRemoval)
         if iRC.InvalidateGuildRosterSnapshot then iRC:InvalidateGuildRosterSnapshot() end
         if allowLinkedRemoval then
             local ownRank = getNativeGuildRank()
@@ -1946,7 +1936,7 @@ function UI:Create()
             end
             return nil
         end
-        for _, member in ipairs(getEligibleInactiveMembers(threshold, testPreview, excludedRank, excludeAlts)) do
+        for _, member in ipairs(getEligibleInactiveMembers(threshold, excludedRank, excludeAlts)) do
             if iRC:NormalizeName(member.name) == iRC:NormalizeName(name) then return member end
         end
         return nil
@@ -1961,13 +1951,8 @@ function UI:Create()
         removalQueue.waitingNames = nil
         removalQueue.timerTicket = nil
         removalQueue:Hide()
-        if removalQueue.testPreview then
-            iRC:Print(iRC:Text("INACTIVE_MEMBERS_QUEUE_TEST_COMPLETE", removed, skipped))
-        else
-            iRC:Print(iRC:Text("INACTIVE_MEMBERS_QUEUE_COMPLETE", removed, skipped, failed))
-            iRC:RefreshGuildRoster()
-        end
-        removalQueue.testPreview = nil
+        iRC:Print(iRC:Text("INACTIVE_MEMBERS_QUEUE_COMPLETE", removed, skipped, failed))
+        iRC:RefreshGuildRoster()
         removalQueue.allowLinkedRemoval = nil
         UI:RefreshIfShown()
     end
@@ -1979,7 +1964,7 @@ function UI:Create()
         removalDebug("WoW denied native guild permission; cancelling " .. tostring(remaining)
             .. " queued action(s)", 1)
         removalQueue.active, removalQueue.currentNames, removalQueue.waitingNames = nil, nil, nil
-        removalQueue.timerTicket, removalQueue.macroReady, removalQueue.testPreview = nil, nil, nil
+        removalQueue.timerTicket, removalQueue.macroReady = nil, nil
         removalQueue.allowLinkedRemoval = nil
         removalQueue:Hide()
         iRC:Print(iRC.Colors.Red .. "Removal queue stopped: WoW says this character does not have native "
@@ -2046,7 +2031,7 @@ function UI:Create()
             while cursor <= removalQueue.total do
                 local requestedName = removalQueue.items[cursor]
                 local candidate = findQueueCandidate(requestedName, removalQueue.threshold,
-                    removalQueue.testPreview, removalQueue.excludedRank, removalQueue.excludeAlts,
+                    removalQueue.excludedRank, removalQueue.excludeAlts,
                     removalQueue.allowLinkedRemoval)
                 if candidate then
                     local line = "/gremove " .. tostring(candidate.name):gsub("[\r\n]", "")
@@ -2077,20 +2062,13 @@ function UI:Create()
                 local batchEnd = cursor - 1
                 removalQueue.progress:SetText(tostring(removalQueue.index) .. "-" .. tostring(batchEnd)
                     .. " / " .. tostring(removalQueue.total))
-                if removalQueue.testPreview then
+                if InCombatLockdown and InCombatLockdown() then
                     removalQueue.macroReady = nil
-                    removalQueue.testRemove.text:SetText("Simulate removal batch (" .. #batchNames .. ")")
-                    removalQueue.testRemove:Show()
-                    removalQueue.combatBlocker:Hide()
-                    removalQueue.body:SetText("Test-admin preview: one click simulates removing " .. #batchNames
-                        .. " selected members. No guild roster changes will be made.")
-                elseif InCombatLockdown and InCombatLockdown() then
-                    removalQueue.macroReady = nil
-                    removalQueue.testRemove:Hide()
+
                     removalQueue.body:SetText(iRC:Text("INACTIVE_MEMBERS_QUEUE_COMBAT"))
                     removalQueue.combatBlocker:Show()
                 else
-                    removalQueue.testRemove:Hide()
+
                     removalQueue.remove.text:SetText("Remove batch (" .. #batchNames .. ")")
                     removalQueue.macroReady = prepareRemovalMacro(batchNames)
                     removalDebug("popup batch=" .. tostring(#batchNames) .. ", macroReady="
@@ -2113,7 +2091,7 @@ function UI:Create()
         finishRemovalQueue()
     end
 
-    local function startRemovalQueue(names, threshold, testPreview, excludedRank, excludeAlts, allowLinkedRemoval)
+    local function startRemovalQueue(names, threshold, excludedRank, excludeAlts, allowLinkedRemoval)
         if type(names) ~= "table" or #names == 0 then return false end
         removalQueue.items = names
         removalQueue.total = #names
@@ -2129,7 +2107,7 @@ function UI:Create()
         removalQueue.batchNextIndex = nil
         removalQueue.timerTicket = nil
         removalQueue.macroReady = nil
-        removalQueue.testPreview = testPreview == true
+
         removalQueue.allowLinkedRemoval = allowLinkedRemoval == true
         removalQueue.active = true
         advanceRemovalQueue()
@@ -2142,7 +2120,7 @@ function UI:Create()
         self.waitingNames = nil
         self.batchNextIndex = nil
         self.timerTicket = nil
-        self.testPreview = nil
+
         self.excludedRank = nil
         self.excludeAlts = nil
         self.allowLinkedRemoval = nil
@@ -2155,17 +2133,6 @@ function UI:Create()
         local count = #(removalQueue.currentNames or {})
         removalQueue.skipped = (removalQueue.skipped or 0) + count
         removalQueue.index = removalQueue.batchNextIndex or ((removalQueue.index or 1) + math.max(1, count))
-        removalQueue.currentNames, removalQueue.batchNextIndex = nil, nil
-        advanceRemovalQueue()
-    end)
-    removalQueue.testRemove:SetScript("OnClick", function()
-        if not removalQueue.active or not removalQueue.testPreview or removalQueue.waitingNames
-            or not removalQueue.currentNames then return end
-        for _, name in ipairs(removalQueue.currentNames) do
-            iRC:Print(iRC:Text("INACTIVE_MEMBERS_TEST_REMOVE", iRC:FormatPlayerName(name)))
-            removalQueue.removed = (removalQueue.removed or 0) + 1
-        end
-        removalQueue.index = removalQueue.batchNextIndex or removalQueue.index
         removalQueue.currentNames, removalQueue.batchNextIndex = nil, nil
         advanceRemovalQueue()
     end)
@@ -2230,7 +2197,7 @@ function UI:Create()
             removalQueue.skip:SetAlpha(0.42)
             if not removalQueue.waitingNames then
                 removalQueue.macroReady = nil
-                removalQueue.testRemove:Hide()
+
                 removalQueue.body:SetText(iRC:Text("INACTIVE_MEMBERS_QUEUE_COMBAT"))
             end
             removalQueue.combatBlocker:Show()
@@ -2285,10 +2252,7 @@ function UI:Create()
     rankQueue.apply:SetPoint("RIGHT", rankQueue.skip, "LEFT", -10, 0)
     rankQueue.apply:RegisterForClicks("AnyUp")
     rankQueue.apply:SetAttribute("useOnKeyDown", false)
-    rankQueue.simulate = makeRankQueueButton("Simulate rank change", 245, false)
-    rankQueue.simulate:SetPoint("CENTER", rankQueue.apply, "CENTER", 0, 0)
-    rankQueue.simulate:SetFrameLevel(rankQueue.apply:GetFrameLevel() + 20)
-    rankQueue.simulate:Hide()
+
     rankQueue.combatBlocker = makeRankQueueButton("Leave combat to continue", 245, false)
     rankQueue.combatBlocker:SetPoint("CENTER", rankQueue.apply, "CENTER", 0, 0)
     rankQueue.combatBlocker:SetFrameLevel(rankQueue.apply:GetFrameLevel() + 10)
@@ -2347,18 +2311,14 @@ function UI:Create()
     local function finishRankQueue()
         if not rankQueue.active then return end
         local changed, skipped, failed = rankQueue.changed or 0, rankQueue.skipped or 0, rankQueue.failed or 0
-        local simulated = rankQueue.testPreview == true
+
         rankQueue.active, rankQueue.waitingNames, rankQueue.waitingByKey, rankQueue.timerTicket = nil, nil, nil, nil
         rankQueue:Hide()
-        if simulated then
-            iRC:Print("Rank-management simulation complete: " .. changed .. " change(s), " .. skipped .. " skipped.")
-        else
-            iRC:Print("Rank-management queue complete: " .. changed .. " rank change(s), " .. skipped
-                .. " skipped, " .. failed .. " failed.")
-            iRC:RefreshGuildRoster()
-        end
-        rankQueue.testPreview, rankQueue.targetRank, rankQueue.stageTargetRank = nil, nil, nil
-        rankQueue.simulatedRanks = nil
+        iRC:Print("Rank-management queue complete: " .. changed .. " rank change(s), " .. skipped
+            .. " skipped, " .. failed .. " failed.")
+        iRC:RefreshGuildRoster()
+        rankQueue.targetRank, rankQueue.stageTargetRank = nil, nil
+
         UI:RefreshIfShown()
     end
 
@@ -2369,8 +2329,8 @@ function UI:Create()
         rankQueueDebug("WoW denied native guild permission; cancelling " .. tostring(remaining)
             .. " queued action(s)", 1)
         rankQueue.active, rankQueue.currentNames, rankQueue.waitingNames, rankQueue.waitingByKey = nil, nil, nil, nil
-        rankQueue.timerTicket, rankQueue.macroReady, rankQueue.testPreview = nil, nil, nil
-        rankQueue.targetRank, rankQueue.stageTargetRank, rankQueue.simulatedRanks = nil, nil, nil
+        rankQueue.timerTicket, rankQueue.macroReady = nil, nil
+        rankQueue.targetRank, rankQueue.stageTargetRank = nil, nil
         rankQueue:Hide()
         iRC:Print(iRC.Colors.Red .. "Rank-management queue stopped: WoW says this character does not have native "
             .. "guild permission. " .. tostring(remaining) .. " queued action(s) were cancelled."
@@ -2477,7 +2437,7 @@ function UI:Create()
 
     advanceRankQueue = function()
         if not rankQueue.active or rankQueue.waitingNames then return end
-        if not iRC:HasGuildPermission("rankManagement") and not rankQueue.testPreview then
+        if not iRC:HasGuildPermission("rankManagement") then
             iRC:Print(iRC.Colors.Red .. "The rank queue stopped because your delegated permission is no longer active."
                 .. iRC.Colors.Reset)
             rankQueue.active = nil
@@ -2500,16 +2460,12 @@ function UI:Create()
             while cursor <= rankQueue.total do
                 local name = rankQueue.items[cursor]
                 local currentRank, member = getCurrentRank(name)
-                if rankQueue.testPreview then
-                    currentRank = rankQueue.simulatedRanks[iRC:NormalizeName(name)] or currentRank
-                end
                 local valid = currentRank == rankQueue.expectedRank
-                    and (rankQueue.testPreview or isRankActionEligible(member, rankQueue.action, false))
-                    and (rankQueue.testPreview or member and type(member.name) == "string"
-                        and member.name ~= "" and not member.name:find("[/%c]"))
+                    and isRankActionEligible(member, rankQueue.action)
+                    and member and type(member.name) == "string"
+                        and member.name ~= "" and not member.name:find("[/%c]")
                 if valid then
-                    local call = rankQueue.testPreview and ""
-                        or ((rankQueue.action == "PROMOTE" and "/gpromote " or "/gdemote ") .. member.name)
+                    local call = (rankQueue.action == "PROMOTE" and "/gpromote " or "/gdemote ") .. member.name
                     local body = table.concat(calls, "\n")
                     local nextLength = #body + (#calls > 0 and 1 or 0) + #call
                     if nextLength > 255 then break end
@@ -2539,20 +2495,11 @@ function UI:Create()
                 local stageDetail = " This step moves Rank " .. rankQueue.expectedRank .. " to Rank "
                     .. rankQueue.stageTargetRank .. "; selected target is Rank " .. rankQueue.targetRank .. "."
                 rankQueue.title:SetText(verb .. " guild members")
-                if rankQueue.testPreview then
+                if InCombatLockdown and InCombatLockdown() then
                     rankQueue.macroReady = nil
-                    rankQueue.simulate.text:SetText("Simulate " .. verb:lower() .. " batch (" .. #batchNames .. ")")
-                    rankQueue.simulate:Show()
-                    rankQueue.combatBlocker:Hide()
-                    rankQueue.body:SetText("Test-admin preview: one click simulates " .. verb:lower() .. "ing "
-                        .. #batchNames .. " members." .. stageDetail .. " No guild rank will be changed.")
-                elseif InCombatLockdown and InCombatLockdown() then
-                    rankQueue.macroReady = nil
-                    rankQueue.simulate:Hide()
                     rankQueue.body:SetText("Rank commands cannot be prepared during combat.")
                     rankQueue.combatBlocker:Show()
                 else
-                    rankQueue.simulate:Hide()
                     rankQueue.apply.text:SetText(verb .. " batch (" .. #batchNames .. ")")
                     rankQueue.macroReady = prepareRankMacro(calls)
                     rankQueue.apply:SetEnabled(rankQueue.macroReady == true)
@@ -2573,16 +2520,14 @@ function UI:Create()
         finishRankQueue()
     end
 
-    local function startRankQueue(names, action, expectedRank, testPreview, targetRank)
+    local function startRankQueue(names, action, expectedRank, targetRank)
         if type(names) ~= "table" or #names == 0 or (action ~= "PROMOTE" and action ~= "DEMOTE") then return false end
         targetRank = math.floor(tonumber(targetRank)
             or (action == "PROMOTE" and expectedRank - 1 or expectedRank + 1))
         if action == "PROMOTE" then
             if targetRank < 0 or targetRank >= expectedRank then return false end
-            if not testPreview then
-                local ownRank = getNativeGuildRank()
-                if type(ownRank) ~= "number" or targetRank <= ownRank then return false end
-            end
+            local ownRank = getNativeGuildRank()
+            if type(ownRank) ~= "number" or targetRank <= ownRank then return false end
         elseif targetRank <= expectedRank or targetRank >= getGuildRankCount() then
             return false
         end
@@ -2591,14 +2536,10 @@ function UI:Create()
         rankQueue.targetRank = targetRank
         rankQueue.stageTargetRank = expectedRank
         rankQueue.changed, rankQueue.skipped, rankQueue.failed = 0, 0, 0
-        rankQueue.simulatedRanks = {}
-        for _, name in ipairs(names) do
-            rankQueue.simulatedRanks[iRC:NormalizeName(name)] = expectedRank
-        end
         rankQueue.currentNames, rankQueue.waitingNames, rankQueue.waitingByKey = nil, nil, nil
         rankQueue.batchNextIndex, rankQueue.timerTicket = nil, nil
         rankQueue.macroReady = nil
-        rankQueue.testPreview = testPreview == true
+
         rankQueue.active = true
         advanceRankQueue()
         return true
@@ -2607,7 +2548,7 @@ function UI:Create()
     function rankQueue:Cancel()
         self.active, self.currentNames, self.waitingNames, self.waitingByKey = nil, nil, nil, nil
         self.batchNextIndex, self.timerTicket = nil, nil
-        self.testPreview, self.targetRank, self.stageTargetRank, self.simulatedRanks = nil, nil, nil, nil
+        self.targetRank, self.stageTargetRank = nil, nil
         self:Hide()
     end
     rankQueue.cancel:SetScript("OnClick", function() rankQueue:Cancel() end)
@@ -2616,17 +2557,6 @@ function UI:Create()
         local count = #(rankQueue.currentNames or {})
         rankQueue.skipped = rankQueue.skipped + count
         rankQueue.index = rankQueue.batchNextIndex or (rankQueue.index + math.max(1, count))
-        rankQueue.currentNames, rankQueue.batchNextIndex = nil, nil
-        advanceRankQueue()
-    end)
-    rankQueue.simulate:SetScript("OnClick", function()
-        if not rankQueue.active or not rankQueue.testPreview or not rankQueue.currentNames then return end
-        for _, name in ipairs(rankQueue.currentNames) do
-            iRC:Print("Test: would " .. rankQueue.action:lower() .. " " .. iRC:FormatPlayerName(name) .. ".")
-            rankQueue.changed = rankQueue.changed + 1
-            rankQueue.simulatedRanks[iRC:NormalizeName(name)] = rankQueue.stageTargetRank
-        end
-        rankQueue.index = rankQueue.batchNextIndex or rankQueue.index
         rankQueue.currentNames, rankQueue.batchNextIndex = nil, nil
         advanceRankQueue()
     end)
@@ -2682,7 +2612,7 @@ function UI:Create()
             rankQueue.skip:SetAlpha(0.42)
             if not rankQueue.waitingNames then
                 rankQueue.macroReady = nil
-                rankQueue.simulate:Hide()
+
                 rankQueue.body:SetText("Rank commands cannot be used during combat.")
             end
             rankQueue.combatBlocker:Show()
@@ -2702,7 +2632,7 @@ function UI:Create()
         local targetRank = removeMemberConfirm.targetRank
         local removeAll = removeMemberConfirm.removeAll == true
         local linkedRemoval = removeMemberConfirm.linkedRemoval == true
-        local testPreview = removeMemberConfirm.testPreview == true
+
         local excludedRank = removeMemberConfirm.excludedRank
         local excludeAlts = removeMemberConfirm.excludeAlts == true
         local selectedNames, selectedOrder = {}, {}
@@ -2720,7 +2650,7 @@ function UI:Create()
         removeMemberConfirm:Hide()
         removeMemberConfirm.removeAll = nil
         removeMemberConfirm.linkedRemoval = nil
-        removeMemberConfirm.testPreview = nil
+
         removeMemberConfirm.targetName = nil
         removeMemberConfirm.rankAction = nil
         removeMemberConfirm.sourceRank = nil
@@ -2728,8 +2658,8 @@ function UI:Create()
         removeMemberConfirm.excludedRank = nil
         removeMemberConfirm.excludeAlts = nil
         if rankAction then
-            if not iRC:HasGuildPermission("rankManagement") and not testPreview then return end
-            startRankQueue(selectedOrder, rankAction, sourceRank, testPreview, targetRank)
+            if not iRC:HasGuildPermission("rankManagement") then return end
+            startRankQueue(selectedOrder, rankAction, sourceRank, targetRank)
             return
         end
         if linkedRemoval then
@@ -2753,18 +2683,14 @@ function UI:Create()
                     .. iRC.Colors.Reset)
                 return
             end
-            startRemovalQueue(removals, threshold, false, nil, false, true)
+            startRemovalQueue(removals, threshold, nil, false, true)
             return
         end
         if removeAll then
             if not iRC:HasGuildPermission("memberRemoval") then return end
-            if testPreview then
-                startRemovalQueue(selectedOrder, threshold, true, excludedRank, excludeAlts)
-                return
-            end
-            local eligible = getEligibleInactiveMembers(threshold, false, excludedRank, excludeAlts)
+            local eligible = getEligibleInactiveMembers(threshold, excludedRank, excludeAlts)
             if #eligible == 0 then
-                if testPreview then return end
+
                 iRC:Print(iRC.Colors.Yellow .. iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_NONE") .. iRC.Colors.Reset)
                 return
             end
@@ -2776,7 +2702,7 @@ function UI:Create()
                 iRC:Print(iRC.Colors.Yellow .. iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_NONE") .. iRC.Colors.Reset)
                 return
             end
-            startRemovalQueue(removals, threshold, false, excludedRank, excludeAlts)
+            startRemovalQueue(removals, threshold, excludedRank, excludeAlts)
             return
         end
         if not targetName or not iRC:HasGuildPermission("memberRemoval") then return end
@@ -2815,7 +2741,7 @@ function UI:Create()
         confirm.rankAction = nil
         confirm.sourceRank = nil
         confirm.targetRank = nil
-        confirm.testPreview = nil
+
         confirm.targetName = member.name
         confirm.threshold = math.max(0, math.min(9999,
             math.floor(tonumber(self.inactiveMemberDays) or 30)))
@@ -3014,12 +2940,11 @@ function UI:Create()
         end
     end
     frame.LayoutNavigation = function()
-        local testAdminGuildMaster = iRC:IsTestAdminGuildMaster()
         local function hasNavigationPermission(item)
             if item.requiresGuild and not iRC:IsInGuildConnection() then return false end
             if item.guildMasterOnly then return iRC:IsGuildMaster() end
             if item.memberManagement then
-                return testAdminGuildMaster or iRC:HasGuildPermission("memberRemoval")
+                return iRC:HasGuildPermission("memberRemoval")
                     or iRC:HasGuildPermission("rankManagement") or iRC:HasGuildPermission("notesView")
             end
             if item.verificationManagement then
@@ -3696,8 +3621,8 @@ function UI:Create()
         frame.memberManagementTabs[index] = button
     end
     function frame:EnsureMemberManagementView()
-        local canRemove = iRC:IsTestAdminGuildMaster() or iRC:HasGuildPermission("memberRemoval")
-        local canRank = iRC:IsTestAdminGuildMaster() or iRC:HasGuildPermission("rankManagement")
+        local canRemove = iRC:HasGuildPermission("memberRemoval")
+        local canRank = iRC:HasGuildPermission("rankManagement")
         local canNotes = iRC.MemberNotes and iRC.MemberNotes:CanView()
         if self.memberManagementView == "NOTES" and not canNotes then self.memberManagementView = canRemove and "INACTIVE" or "RANK" end
         if self.memberManagementView == "RANK" and not canRank then
@@ -3885,13 +3810,8 @@ function UI:Create()
             math.floor(tonumber(frame.inactiveMemberDays) or 30)))
         local excludedRank = frame.inactiveExcludedRank
         local excludeAlts = frame.inactiveExcludeAlts == true
-        local eligible = getEligibleInactiveMembers(threshold, false, excludedRank, excludeAlts)
-        local testPreview = false
-        if #eligible == 0 and iRC:IsTestAdminGuildMaster() then
-            eligible = getEligibleInactiveMembers(threshold, true, excludedRank, excludeAlts)
-            testPreview = true
-        end
-        if #eligible == 0 and not testPreview then
+        local eligible = getEligibleInactiveMembers(threshold, excludedRank, excludeAlts)
+        if #eligible == 0 then
             iRC:Print(iRC.Colors.Yellow .. iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_NONE") .. iRC.Colors.Reset)
             return
         end
@@ -3904,12 +3824,12 @@ function UI:Create()
         confirm.threshold = threshold
         confirm.excludedRank = excludedRank
         confirm.excludeAlts = excludeAlts
-        confirm.testPreview = testPreview
+
         confirm:SetBulkLayout(false)
         confirm.bulkList:Show()
         confirm.title:SetText(iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_TITLE"))
         local body = iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_BODY", #eligible, threshold)
-        if testPreview then body = body .. "\n\n" .. iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL_TEST_PREVIEW") end
+
         confirm.body:SetText(body)
         confirm.setBulkCandidates(eligible)
         confirm:Show()
@@ -4020,8 +3940,8 @@ function UI:Create()
             return
         end
         local onlyKey = onlyName and iRC:NormalizeName(onlyName)
-        local function findCandidates(testPreview)
-            local result = getRankActionMembers(rankIndex, action, testPreview)
+        local function findCandidates()
+            local result = getRankActionMembers(rankIndex, action)
             if not onlyKey then return result end
             local filtered = {}
             for _, member in ipairs(result) do
@@ -4029,12 +3949,7 @@ function UI:Create()
             end
             return filtered
         end
-        local testPreview = iRC:IsTestAdminGuildMaster() and not iRC:HasGuildPermission("rankManagement")
-        local candidates = findCandidates(testPreview)
-        if #candidates == 0 and iRC:IsTestAdminGuildMaster() and not testPreview then
-            testPreview = true
-            candidates = findCandidates(true)
-        end
+        local candidates = findCandidates()
         if #candidates == 0 then
             iRC:Print(iRC.Colors.Yellow .. (onlyName and "That member is no longer eligible for this action."
                 or "No members at that rank are eligible for this action.") .. iRC.Colors.Reset)
@@ -4055,9 +3970,9 @@ function UI:Create()
         confirm.rankAction = action
         confirm.sourceRank = rankIndex
         confirm.targetName = nil
-        confirm.testPreview = testPreview
+
         confirm:SetBulkLayout(true)
-        confirm:SetRankTargets(rankIndex, action, testPreview)
+        confirm:SetRankTargets(rankIndex, action)
         confirm.bulkList:Show()
         confirm.title:SetText(onlyName and (verb .. " " .. iRC:FormatPlayerName(candidates[1].name) .. "?")
             or (verb .. " selected guild members?"))
@@ -4067,7 +3982,7 @@ function UI:Create()
                 .. " this member by one rank until the target is reached.")
             or ("Choose a target rank. Each secure click " .. actionWord
                 .. " the confirmed members by one rank until the target is reached.")
-        if testPreview then body = body .. "\n\nTest-admin preview: no guild ranks will be changed." end
+
         confirm.body:SetText(body)
         confirm.setBulkCandidates(decorated)
         confirm:Show()
@@ -4114,7 +4029,7 @@ function UI:Create()
         rankMemberMenu:Hide()
         if name then openRankManagementConfirm("DEMOTE", name) end
     end)
-    function rankMemberMenu:Open(member, owner, canPromote, canDemote, promotePreview, demotePreview)
+    function rankMemberMenu:Open(member, owner, canPromote, canDemote)
         self.memberName = member and member.name
         self.title:SetText(iRC:FormatPlayerName(self.memberName or ""))
         local identityLabel = iRC.Identity and iRC.Identity:GetIdentityLabel(self.memberName)
@@ -4122,8 +4037,8 @@ function UI:Create()
             .. infoLine("Character", "Level " .. tostring(member and member.level or "?") .. " "
                 .. tostring(member and (member.className or member.class) or "Unknown")) .. "\n"
             .. infoLine("Identity", identityLabel or "Unlinked"))
-        self.promote:SetText(promotePreview and "Preview promote" or "Promote")
-        self.demote:SetText(demotePreview and "Preview demote" or "Demote")
+        self.promote:SetText("Promote")
+        self.demote:SetText("Demote")
         self.promote:SetEnabled(canPromote == true)
         self.promote:SetAlpha(canPromote and 1 or 0.42)
         self.demote:SetEnabled(canDemote == true)
@@ -5654,7 +5569,7 @@ local function memberManagementRowClick(row, button)
     elseif row.managementAction == "rank" then
         if frame.rankMemberMenu then
             frame.rankMemberMenu:Open(row.managementMember, row, row.managementCanPromote,
-                row.managementCanDemote, row.managementPreviewPromote, row.managementPreviewDemote)
+                row.managementCanDemote)
         end
     elseif row.managementAction == "inactive" or row.managementAction == "specific" then
         frame:OpenMemberRemoval(row.managementMember, row.managementAction)
@@ -6627,11 +6542,8 @@ local function updateInactiveMembers(frame)
         row:SetScript("OnEnter", nil)
         row:SetScript("OnLeave", nil)
     end)
-    if eligibleCount == 0 and iRC:IsTestAdminGuildMaster() then
-        eligibleCount = #getEligibleInactiveMembers(threshold, true, excludedRank, excludeAlts)
-    end
     frame.inactiveRemoveAll:SetText(iRC:Text("INACTIVE_MEMBERS_REMOVE_ALL", eligibleCount))
-    local bulkEnabled = eligibleCount > 0 or iRC:IsTestAdminGuildMaster()
+    local bulkEnabled = eligibleCount > 0
     frame.inactiveRemoveAll:SetEnabled(bulkEnabled)
     frame.inactiveRemoveAll:SetAlpha(bulkEnabled and 1 or 0.42)
     frame.contentTitle:SetText("Inactive Member Management")
@@ -6682,19 +6594,15 @@ local function updateRankManagement(frame)
     local entries = {}
     for _, member in ipairs(members) do
         local isSelf = iRC:NormalizeName(member.name) == iRC:NormalizeName(iRC:GetPlayerName())
-        local nativePromote = not isSelf and isRankActionEligible(member, "PROMOTE", false)
-        local nativeDemote = not isSelf and isRankActionEligible(member, "DEMOTE", false)
-        local previewPromote = not isSelf and not nativePromote and iRC:IsTestAdminGuildMaster()
-            and isRankActionEligible(member, "PROMOTE", true)
-        local previewDemote = not isSelf and not nativeDemote and iRC:IsTestAdminGuildMaster()
-            and isRankActionEligible(member, "DEMOTE", true)
-        local canPromote, canDemote = nativePromote or previewPromote, nativeDemote or previewDemote
+        local nativePromote = not isSelf and isRankActionEligible(member, "PROMOTE")
+        local nativeDemote = not isSelf and isRankActionEligible(member, "DEMOTE")
+        local canPromote, canDemote = nativePromote, nativeDemote
         if canPromote then promoteCount = promoteCount + 1 end
         if canDemote then demoteCount = demoteCount + 1 end
         entries[#entries + 1] = {
             member = member, isSelf = isSelf,
             nativePromote = nativePromote, nativeDemote = nativeDemote,
-            previewPromote = previewPromote, previewDemote = previewDemote,
+
             canPromote = canPromote, canDemote = canDemote,
         }
     end
@@ -6702,7 +6610,7 @@ local function updateRankManagement(frame)
         local member = entry.member
         local isSelf = entry.isSelf
         local nativePromote, nativeDemote = entry.nativePromote, entry.nativeDemote
-        local previewPromote, previewDemote = entry.previewPromote, entry.previewDemote
+
         local canPromote, canDemote = entry.canPromote, entry.canDemote
         row.name:ClearAllPoints()
         row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 18, -6)
@@ -6727,10 +6635,10 @@ local function updateRankManagement(frame)
         row.onlineTag:Hide()
         row.tag:ClearAllPoints()
         row.tag:SetPoint("TOPRIGHT", row, "TOPRIGHT", -14, -6)
-        local previewOnly = not nativePromote and not nativeDemote and (previewPromote or previewDemote)
+
         local tagText = isSelf and "YOUR CHARACTER"
             or ((nativePromote or nativeDemote) and "MANAGE"
-                or (previewOnly and "PREVIEW" or "LOCKED"))
+                or "LOCKED")
         row.tag:SetText(tagText)
         row.tag:SetTextColor(unpack((canPromote or canDemote) and COLORS.green or COLORS.gray))
         row.tag:Show()
@@ -6751,7 +6659,7 @@ local function updateRankManagement(frame)
         row.managementMember = member
         row.managementEnabled = canPromote or canDemote
         row.managementCanPromote, row.managementCanDemote = canPromote, canDemote
-        row.managementPreviewPromote, row.managementPreviewDemote = previewPromote, previewDemote
+
         row:SetScript("OnEnter", nil)
         row:SetScript("OnLeave", nil)
     end)
@@ -7170,7 +7078,7 @@ updateGuildOverview = function(frame)
     local retentionLabels = { "Seen this week", "Seen last week", "Seen this month", "Inactive 30-59 days", "Inactive 60+ days", "Activity unknown" }
     local retentionColors = { { 0.30, 0.85, 0.48 }, { 1, 0.67, 0.25 }, { 1, 0.47, 0.18 }, { 0.95, 0.25, 0.18 }, { 0.50, 0.18, 0.16 }, COLORS.gray }
     local retentionThresholds = { 0, 8, 14, 30, 60 }
-    local canReviewInactive = iRC:HasGuildPermission("memberRemoval") or iRC:IsTestAdminGuildMaster()
+    local canReviewInactive = iRC:HasGuildPermission("memberRemoval")
     for index, count in ipairs(retention) do
         local row = overview.retention.rows[index]
         setGuildHealthBar(row, retentionLabels[index], count, math.max(1, recencyTotal), retentionColors[index])
@@ -8786,7 +8694,7 @@ function UI:OpenCategory(category)
 end
 
 function UI:OpenInactiveMembers(days)
-    if not iRC:HasGuildPermission("memberRemoval") and not iRC:IsTestAdminGuildMaster() then
+    if not iRC:HasGuildPermission("memberRemoval") then
         iRC:Print(iRC.Colors.Red .. "You do not have the delegated inactive-member management permission." .. iRC.Colors.Reset)
         return false
     end

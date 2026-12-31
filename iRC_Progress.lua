@@ -21,6 +21,7 @@ local PVP_RANK_TITLES = {
 }
 local WIRE_VERSION = "2"
 local PVP_CHARACTER_REPORT = "CHARACTER"
+local RAID_CHARACTER_REPORT = "CHARACTER"
 local BUCKETS = { "PVE", "PVP", "BOSSES" }
 local MAX_CHUNK_BYTES = 160
 local MAX_PARTS = 64
@@ -30,6 +31,11 @@ local RECEIVE_TIMEOUT = 120
 -- The achievement ID is checked against the live Raids catalog before use.
 local RAID_SIZES = { [684] = 40, [62034] = 20, [62035] = 10 }
 local RAID_BOSS_COUNTS = { [684] = 1, [62034] = 13, [62035] = 8 }
+local RAID_MIN_LEVEL = 60
+local ONYXIA_RAID_ID = 684
+local ONYXIA_MAP_ID = 249
+local ONYXIA_ENCOUNTER_ID = 1084
+local ONYXIA_KILL_STATISTIC = 1098
 -- Some Legacy criteria use a creature ID and name while the lockout uses the
 -- encounter's ID and title. These slots follow the actual raid lockout order.
 local CREATURE_ENCOUNTER_IDS = {
@@ -53,6 +59,7 @@ local pvpQuestIDs = {}
 local pendingSend
 local sendSequence = 0
 local pendingReceives = {}
+local playerRaidGUID, playerRaidLevel
 
 local function knownValue(value, valueType)
     return not iRC:IsSecretValue(value) and type(value) == valueType
@@ -74,6 +81,8 @@ end
 
 function Progress:GetReportedChallenges(report, bucket)
     if not report or (bucket == "PVP" and not report.pvpCharacterVerified) then return end
+    if bucket == "PVE" and not report.pveCharacterVerified then return end
+    if bucket == "BOSSES" and not report.bossesCharacterVerified then return end
     return report[bucket]
 end
 
@@ -194,28 +203,86 @@ function Progress:GetRaidBossCount(id)
     return RAID_BOSS_COUNTS[tonumber(id)]
 end
 
-local function characterBossKills()
+local function knownLevel(level)
+    return knownValue(level, "number") and level > 0 and level % 1 == 0
+end
+
+local function revalidateRaidReport(report, level)
+    if not report or not knownLevel(level) or level >= RAID_MIN_LEVEL then return end
+    for _, entry in ipairs(report.PVE or {}) do entry.earned = false end
+    for _, entry in ipairs(report.BOSSES or {}) do entry.earned = false end
+    report.pveCharacterVerified = report.PVE ~= nil
+    report.bossesCharacterVerified = report.BOSSES ~= nil
+end
+
+local function readRaidCharacter()
+    if UnitGUID then
+        local ok, guid = pcall(UnitGUID, "player")
+        if ok and knownValue(guid, "string") and guid ~= "" then
+            if playerRaidGUID ~= guid then playerRaidLevel = nil end
+            playerRaidGUID = guid
+        end
+    end
+    if UnitLevel then
+        local ok, level = pcall(UnitLevel, "player")
+        if ok and knownLevel(level) then playerRaidLevel = level end
+    end
+    return playerRaidGUID, playerRaidLevel
+end
+
+local function characterBossKills(owner, level)
+    if not owner or not knownLevel(level) then return end
     iRCCharDB = iRCCharDB or {}
-    iRCCharDB.raidBossKills = iRCCharDB.raidBossKills or {}
+    if type(iRCCharDB.raidBossKills) ~= "table" then iRCCharDB.raidBossKills = {} end
+    if iRCCharDB.raidBossKillsOwner ~= owner or level < RAID_MIN_LEVEL then
+        -- Earlier records have no identity attached to them. Keep them for
+        -- recovery, but rebuild the confirmed list for this character.
+        if next(iRCCharDB.raidBossKills) then
+            iRCCharDB.unverifiedRaidBossKills = iRCCharDB.raidBossKills
+            iRCCharDB.raidBossKills = {}
+        end
+        iRCCharDB.raidBossKillsOwner = owner
+    end
     return iRCCharDB.raidBossKills
 end
 
--- Legacy exposes the actual encounter criteria, but its completion flags can
--- come from the account. Only credit explicitly identified character progress.
+-- Legacy exposes encounter metadata. Completion flags can belong to the account.
 function Progress:GetRaidBossCatalog(raidID, refresh)
     local cached = raidBossCatalog[raidID]
     if cached ~= nil and not refresh then return cached or nil end
+    if raidID == ONYXIA_RAID_ID then
+        -- Onyxia has a single-boss Legacy challenge, but the live criteria
+        -- metadata can be absent or lack a usable ID. Use the raid achievement
+        -- ID as a stable boss key across clients, keeping any older criteria ID
+        -- for compatibility with existing character records and reports.
+        local previous = cached and cached[1]
+        local boss = {
+            id = ONYXIA_RAID_ID, name = previous and previous.name or "Onyxia",
+            encounterID = ONYXIA_ENCOUNTER_ID, lockoutName = "Onyxia", lockoutIndex = 1,
+            legacyID = previous and previous.legacyID,
+        }
+        if GetAchievementNumCriteria and GetAchievementCriteriaInfo then
+            local readable, count = pcall(GetAchievementNumCriteria, raidID)
+            if readable and knownValue(count, "number") and count == 1 then
+                local ok, name, _, _, _, _, _, _, _, _, legacyID = pcall(GetAchievementCriteriaInfo, raidID, 1)
+                if ok and knownValue(name, "string") and name ~= "" then boss.name = name end
+                if ok and knownValue(legacyID, "number") and legacyID > 0 and legacyID ~= boss.id then
+                    boss.legacyID = legacyID
+                end
+            end
+        end
+        raidBossCatalog[raidID] = { boss }
+        return raidBossCatalog[raidID]
+    end
     if not self:GetRaidBossCount(raidID) or not GetAchievementNumCriteria or not GetAchievementCriteriaInfo then return end
     local ok, count = pcall(GetAchievementNumCriteria, raidID)
     if not ok or not knownValue(count, "number") or count ~= self:GetRaidBossCount(raidID) then
         raidBossCatalog[raidID] = cached or false
         return cached or nil
     end
-    local readable, own = pcall(iRC.GetPlayerName, iRC)
-    local ownKey = readable and knownValue(own, "string") and iRC:NormalizeName(own) or ""
-    local bosses, metadata, seen = {}, {}, {}
+    local metadata, seen = {}, {}
     for index = 1, count do
-        local read, name, kind, completed, _, _, character, _, asset, _, id = pcall(GetAchievementCriteriaInfo, raidID, index)
+        local read, name, kind, _, _, _, _, _, asset, _, id = pcall(GetAchievementCriteriaInfo, raidID, index)
         if not read or not knownValue(name, "string") or name == "" or not knownValue(id, "number")
             or id <= 0 or seen[id] then return cached or nil end
         seen[id] = true
@@ -228,13 +295,9 @@ function Progress:GetRaidBossCatalog(raidID, refresh)
         if alias and alias.raidID ~= raidID then alias = nil end
         metadata[#metadata + 1] = { id = id, name = name, encounterID = encounterID,
             lockoutName = alias and alias.name, lockoutIndex = alias and alias.slot }
-        bosses[#bosses + 1] = { id = id, name = name,
-            encounterID = encounterID, lockoutName = alias and alias.name, lockoutIndex = alias and alias.slot,
-            earnedHere = knownValue(completed, "boolean") and completed and ownKey ~= ""
-                and knownValue(character, "string") and iRC:NormalizeName(character) == ownKey or false }
     end
     raidBossCatalog[raidID] = metadata
-    return bosses
+    return metadata
 end
 
 -- Raid lockouts belong to the currently logged-in character. Remember them
@@ -246,10 +309,16 @@ local function readSavedRaidEncounters()
     local ok, count = pcall(GetNumSavedInstances)
     if not ok or not knownValue(count, "number") then return lockouts end
     for index = 1, math.min(count, 100) do
-        local read, _, _, _, _, locked, _, _, raid, _, _, encounters = pcall(GetSavedInstanceInfo, index)
+        local read, name, _, _, _, locked, _, _, raid, _, _, encounters, progress, _, instanceID =
+            pcall(GetSavedInstanceInfo, index)
         if read and knownValue(locked, "boolean") and locked and knownValue(raid, "boolean") and raid
             and knownValue(encounters, "number") then
-            local lockout = { count = encounters, names = {}, positions = {} }
+            local lockout = {
+                name = knownValue(name, "string") and name or nil,
+                instanceID = knownValue(instanceID, "number") and instanceID or nil,
+                count = encounters, progress = knownValue(progress, "number") and progress or nil,
+                names = {}, positions = {},
+            }
             for encounter = 1, math.min(encounters, 100) do
                 local found, name, _, dead = pcall(GetSavedInstanceEncounterInfo, index, encounter)
                 if found and knownValue(name, "string") and knownValue(dead, "boolean") then
@@ -262,8 +331,47 @@ local function readSavedRaidEncounters()
     return lockouts
 end
 
+local function rememberOnyxiaKill(boss, lockouts, kills)
+    if kills[boss.id] then return end
+    if boss.legacyID and kills[boss.legacyID] then
+        -- Only this character's already-confirmed history is passed here.
+        kills[boss.id] = true
+        return
+    end
+    if GetStatistic then
+        -- This is a character boss-kill statistic, separate from the
+        -- account-wide Conqueror of the Lair achievement.
+        local ok, value = pcall(GetStatistic, ONYXIA_KILL_STATISTIC)
+        if ok and not iRC:IsSecretValue(value) then
+            local count = (type(value) == "string" or type(value) == "number") and tonumber(value)
+            if count and count >= 1 and count % 1 == 0 then
+                kills[boss.id] = true
+                return
+            end
+        end
+    end
+
+    local raidName = "Onyxia's Lair"
+    if GetRealZoneText then
+        local ok, name = pcall(GetRealZoneText, ONYXIA_MAP_ID)
+        if ok and knownValue(name, "string") and name ~= "" then raidName = name end
+    end
+    for _, lockout in ipairs(lockouts) do
+        if lockout.count == 1 and (lockout.instanceID == ONYXIA_MAP_ID or lockout.name == raidName
+            or lockout.name == "Onyxia's Lair") then
+            local name = lockout.positions[1]
+            if name then raidEncounterNames[ONYXIA_RAID_ID] = { [name] = boss.id } end
+            if lockout.progress == 1 or name and lockout.names[name] == true then
+                kills[boss.id] = true
+                return
+            end
+        end
+    end
+end
+
 local function rememberSavedRaidKills(raidID, bosses, lockouts, kills)
     if #bosses == 0 then return end
+    if raidID == ONYXIA_RAID_ID then rememberOnyxiaKill(bosses[1], lockouts, kills) end
     for _, lockout in ipairs(lockouts) do
         -- Barrow Deeps can also contain an optional encounter outside Legacy.
         if lockout.count == #bosses or (raidID == 62035 and lockout.count == #bosses + 1) then
@@ -315,6 +423,9 @@ function Progress:RecordRaidBossKill(encounterID, encounterName)
     local ok, inside, instanceType = pcall(IsInInstance)
     if not ok or not knownValue(inside, "boolean") or not inside
         or not knownValue(instanceType, "string") or instanceType ~= "raid" then return false end
+    local owner, level = readRaidCharacter()
+    if not owner or not level or level < RAID_MIN_LEVEL then return false end
+    local kills = characterBossKills(owner, level)
     local id = knownValue(encounterID, "number") and encounterID or nil
     local name = knownValue(encounterName, "string") and encounterName or nil
     if not id and not name then return false, true end
@@ -322,7 +433,7 @@ function Progress:RecordRaidBossKill(encounterID, encounterName)
         local aliasID = name and raidEncounterNames[raidID] and raidEncounterNames[raidID][name]
         for _, boss in ipairs(self:GetRaidBossCatalog(raidID) or {}) do
             if (id and boss.encounterID == id) or (name and (boss.name == name or boss.lockoutName == name)) or aliasID == boss.id then
-                characterBossKills()[boss.id] = true
+                kills[boss.id] = true
                 return true, true
             end
         end
@@ -331,15 +442,18 @@ function Progress:RecordRaidBossKill(encounterID, encounterName)
 end
 
 function Progress:GetRaidBossProgress(report, raidID)
-    if not report or not report.BOSSES then return end
+    local entries = self:GetReportedChallenges(report, "BOSSES")
+    if not entries then return end
     local earned, known = {}, false
     local catalog = self:GetRaidBossCatalog(raidID)
     if not catalog then return end
-    for _, entry in ipairs(report.BOSSES or {}) do earned[entry.id] = entry.earned == true end
+    for _, entry in ipairs(entries) do earned[entry.id] = entry.earned == true end
     local bosses = {}
     for _, boss in ipairs(catalog) do
-        if earned[boss.id] ~= nil then known = true end
-        bosses[#bosses + 1] = { id = boss.id, name = boss.name, earned = earned[boss.id] == true }
+        local defeated = earned[boss.id]
+        if defeated == nil and boss.legacyID then defeated = earned[boss.legacyID] end
+        if defeated ~= nil then known = true end
+        bosses[#bosses + 1] = { id = boss.id, name = boss.name, earned = defeated == true }
     end
     if not known then return end
     return bosses
@@ -347,7 +461,7 @@ end
 
 function Progress:CountRaidBosses(report)
     local total, earned = 0, 0
-    for _, entry in ipairs(report and report.PVE or {}) do
+    for _, entry in ipairs(self:GetReportedChallenges(report, "PVE") or {}) do
         local count = self:GetRaidBossCount(entry.id)
         if count then
             total = total + count
@@ -380,6 +494,11 @@ end
 
 function Progress:ReadLocal()
     local result = { PVE = {}, PVP = {}, BOSSES = {}, pvpRank = self:ReadLocalPVPRank() }
+    local owner, level = readRaidCharacter()
+    local kills = characterBossKills(owner, level)
+    result.pveCharacterVerified = kills ~= nil
+    result.bossesCharacterVerified = kills ~= nil
+    local canRaid = kills ~= nil and level >= RAID_MIN_LEVEL
     if not GetCategoryList or not GetCategoryInfo or not GetCategoryNumAchievements
         or not GetAchievementInfo or not C_Traits or not C_Traits.GetTraitCurrencyForAchievement then
         return result
@@ -393,16 +512,13 @@ function Progress:ReadLocal()
         local bucket = categoryBucket(categoryID)
         if bucket then
             for index = 1, GetCategoryNumAchievements(categoryID) or 0 do
-                local id, name, _, _, _, _, _, _, _, _, _, _, earnedByCharacter, earnedBy =
-                    GetAchievementInfo(categoryID, index)
+                local id, name = GetAchievementInfo(categoryID, index)
                 if not iRC:IsSecretValue(id) and not iRC:IsSecretValue(name)
                     and type(id) == "number" and type(name) == "string" and not seen[id] then
                     seen[id] = true
                     local ok, points = pcall(C_Traits.GetTraitCurrencyForAchievement, LEGACY_CURRENCY, id)
                     if ok and not iRC:IsSecretValue(points) and type(points) == "number" and points > 0 then
-                        local earned = knownValue(earnedByCharacter, "boolean") and earnedByCharacter
-                            and knownValue(earnedBy, "string") and ownKey ~= ""
-                            and iRC:NormalizeName(earnedBy) == ownKey
+                        local earned = false
                         if bucket == "PVP" then
                             if not pvpEarned[id] and earnedPVPChallenge(id, result.pvpRank, ownKey) then pvpEarned[id] = true end
                             earned = pvpEarned[id] == true
@@ -415,14 +531,13 @@ function Progress:ReadLocal()
             end
         end
     end
-    local kills, lockouts = characterBossKills(), readSavedRaidEncounters()
+    local lockouts = canRaid and readSavedRaidEncounters() or {}
     for _, entry in ipairs(result.PVE) do
         local bosses = self:GetRaidBossCatalog(entry.id, true) or {}
-        rememberSavedRaidKills(entry.id, bosses, lockouts, kills)
+        if canRaid then rememberSavedRaidKills(entry.id, bosses, lockouts, kills) end
         local defeated = 0
         for _, boss in ipairs(bosses) do
-            if boss.earnedHere then kills[boss.id] = true end
-            local earned = kills[boss.id] == true
+            local earned = canRaid and kills[boss.id] == true or false
             if earned then defeated = defeated + 1 end
             result.BOSSES[#result.BOSSES + 1] = { id = boss.id, earned = earned }
         end
@@ -472,8 +587,20 @@ local function store(sender, bucket, entries, pvpRank)
     if bucket == "PVP" then
         report.pvpRank = validRank(pvpRank) and pvpRank or nil
         report.pvpCharacterVerified = true
+    elseif bucket == "PVE" then
+        report.pveCharacterVerified = true
+    elseif bucket == "BOSSES" then
+        report.bossesCharacterVerified = true
     end
     report[bucket] = entries
+    if iRC.GetGuildRosterSnapshot then
+        for _, member in ipairs(iRC:GetGuildRosterSnapshot()) do
+            if iRC:NormalizeName(member.name) == key then
+                revalidateRaidReport(report, member.level)
+                break
+            end
+        end
+    end
     report.receivedAt = time()
     reports[key] = report
     if iRC.RecordRelayReceipt then iRC:RecordRelayReceipt("progress" .. (bucket == "BOSSES" and "PVE" or bucket), sender, sender) end
@@ -492,7 +619,9 @@ function Progress:Send(force)
     for _, bucket in ipairs(BUCKETS) do
         local entries = catalog[bucket] or {}
         local rank = bucket == "PVP" and catalog.pvpRank or nil
-        if #entries > 0 or rank ~= nil then
+        local verified = bucket == "PVP" or (bucket == "PVE" and catalog.pveCharacterVerified)
+            or (bucket == "BOSSES" and catalog.bossesCharacterVerified)
+        if verified and (#entries > 0 or rank ~= nil) then
             local payload = encode(entries)
             local signature = payload .. ":" .. tostring(rank or "")
             if force or self.lastSent == nil or self.lastSent[bucket] ~= signature then
@@ -505,7 +634,7 @@ function Progress:Send(force)
                         local fields = { "PROGRESS", WIRE_VERSION, bucket,
                             transferID, tostring(index), tostring(#chunks),
                             bucket == "PVP" and rank ~= nil and tostring(rank) or "", chunk }
-                        if bucket == "PVP" then fields[#fields + 1] = PVP_CHARACTER_REPORT end
+                        fields[#fields + 1] = bucket == "PVP" and PVP_CHARACTER_REPORT or RAID_CHARACTER_REPORT
                         local message = table.concat(fields, "\t")
                         if not iRC:SendAddonTraffic(iRC.Prefix, message, "GUILD") then
                             accepted = false
@@ -542,8 +671,9 @@ function Progress:Receive(parts, sender, distribution)
     if distribution ~= "GUILD" or parts[2] ~= WIRE_VERSION
         or (parts[3] ~= "PVE" and parts[3] ~= "PVP" and parts[3] ~= "BOSSES")
         or not iRC:IsGuildMemberName(sender) then return end
-    -- Older senders could report account-wide rank and achievements on alts.
-    if parts[3] == "PVP" and parts[9] ~= PVP_CHARACTER_REPORT then return end
+    -- Older senders could report account-wide rank or unverified boss history.
+    local marker = parts[3] == "PVP" and PVP_CHARACTER_REPORT or RAID_CHARACTER_REPORT
+    if parts[9] ~= marker then return end
     local transferID = parts[4]
     local index, total = tonumber(parts[5]), tonumber(parts[6])
     if type(transferID) ~= "string" or not transferID:match("^%d+%-%d+$")
@@ -593,10 +723,20 @@ function Progress:Receive(parts, sender, distribution)
         .. iRC:FormatPlayerName(sender) .. " (" .. #entries .. " challenges).", 3)
 end
 
-function Progress:GetReports()
+function Progress:GetReports(roster)
     local connection = iRC:GetConnection()
     local scope = (iRC.GetGuildDirectoryScope and iRC:GetGuildDirectoryScope()) or ""
-    return connection and connection.progressReports and connection.progressReports[scope] or {}
+    local reports = connection and connection.progressReports and connection.progressReports[scope] or {}
+    if not next(reports) then return reports end
+    -- The native guild roster can invalidate impossible progress immediately,
+    -- even if the affected character is offline or still using an older addon.
+    roster = roster or (iRC.GetGuildRosterSnapshot and iRC:GetGuildRosterSnapshot())
+    for _, member in ipairs(roster or {}) do
+        if knownLevel(member.level) and member.level < RAID_MIN_LEVEL then
+            revalidateRaidReport(reports[iRC:NormalizeName(member.name)], member.level)
+        end
+    end
+    return reports
 end
 
 function Progress:GetReport(name)
@@ -606,13 +746,19 @@ end
 -- Count distinct challenges completed by characters currently in this guild.
 -- A missing character report stays unknown; it is never counted as a failure.
 function Progress:GetGuildSummary(roster)
-    local reports = self:GetReports()
+    local reports = self:GetReports(roster)
     if not next(reports) then return nil end
     local knownMembers, earned, knownByBucket = 0, { PVE = {}, PVP = {}, BOSSES = {} }, { PVE = 0, PVP = 0, BOSSES = 0 }
     local catalog = self:ReadLocal()
-    local raidForBoss = {}
+    local raidForBoss, canonicalBossID = {}, {}
     for _, entry in ipairs(catalog.PVE) do
-        for _, boss in ipairs(self:GetRaidBossCatalog(entry.id) or {}) do raidForBoss[boss.id] = entry.id end
+        for _, boss in ipairs(self:GetRaidBossCatalog(entry.id) or {}) do
+            raidForBoss[boss.id] = entry.id
+            if boss.legacyID then
+                raidForBoss[boss.legacyID] = entry.id
+                canonicalBossID[boss.legacyID] = boss.id
+            end
+        end
     end
     local counted = {}
     local playerRanks = {}
@@ -624,10 +770,13 @@ function Progress:GetGuildSummary(roster)
             local playerKey = iRC:NormalizeName(mainName or member.name)
             local report = reports[key]
             local rank = self:GetReportedPVPRank(report)
-            if report and (report.PVE or self:GetReportedChallenges(report, "PVP") or report.BOSSES or rank ~= nil) then
+            local pve = self:GetReportedChallenges(report, "PVE")
+            local bosses = self:GetReportedChallenges(report, "BOSSES")
+            if report and (pve or self:GetReportedChallenges(report, "PVP") or bosses or rank ~= nil) then
                 knownMembers = knownMembers + 1
-                local reportedRaids = {}
-                for _, boss in ipairs(report.BOSSES or {}) do
+                local reportedRaids, reportedBossIDs = {}, {}
+                for _, boss in ipairs(bosses or {}) do
+                    reportedBossIDs[boss.id] = true
                     local raidID = raidForBoss[boss.id]
                     if raidID then reportedRaids[raidID] = true end
                 end
@@ -640,9 +789,12 @@ function Progress:GetGuildSummary(roster)
                     for _, entry in ipairs(challenges or {}) do
                         -- Older clients only report character achievement completion.
                         -- When an individual boss report exists, use its confirmed kills.
-                        if entry.earned and (bucket ~= "PVE" or not reportedRaids[entry.id]) then
-                            earned[bucket][entry.id] = earned[bucket][entry.id] or {}
-                            earned[bucket][entry.id][playerKey] = true
+                        local canonical = bucket == "BOSSES" and canonicalBossID[entry.id]
+                        if entry.earned and (bucket ~= "PVE" or not reportedRaids[entry.id])
+                            and not (canonical and reportedBossIDs[canonical]) then
+                            local id = canonical or entry.id
+                            earned[bucket][id] = earned[bucket][id] or {}
+                            earned[bucket][id][playerKey] = true
                         end
                     end
                 end
@@ -726,6 +878,7 @@ local function scheduleRaidLockoutRefresh()
 end
 
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LEVEL_UP")
 events:RegisterEvent("PLAYER_GUILD_UPDATE")
 events:RegisterEvent("ACHIEVEMENT_EARNED")
 events:RegisterEvent("RECEIVED_ACHIEVEMENT_LIST")
@@ -745,6 +898,7 @@ events:SetScript("OnEvent", function(_, event, unit, encounterName, _, _, succes
         if not inRaid then return end
         scheduleRaidLockoutRefresh()
     elseif event == "PLAYER_LOGIN" then
+        readRaidCharacter()
         requestRaidLockouts()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if lockoutRefreshPending then requestRaidLockouts() end

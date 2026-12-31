@@ -275,8 +275,8 @@ assert(pvp.grid:StoreGuildReport(report(pve, "Reported PvE Origin"), true, true)
     "receiving a known origin does not depend on the current character's unavailable game-mode APIs")
 assert(not pvp.grid:RequestGuildCache() and #wire == before, "secret ruleset values block sharing without falling back to PvE")
 pvp.unreadable = false
-assert(pvp.addon.GridWireVersion == "8" and pvp.addon.LayerWireVersion == "8" and pvp.addon.AdminWireVersion == "6",
-    "only the guild-report protocol changes")
+assert(pvp.addon.GridWireVersion == "8" and pvp.addon.LayerWireVersion == "8" and pvp.addon.AdminWireVersion == nil,
+    "directory and layer protocols remain compatible; the admin protocol is retired")
 print("PASS: five server origins, cross-ruleset public reports, origin validation, preserved caches, and stale/secret send guards")
 
 -- A relay's own realm and rules never become the origin of cached reports.

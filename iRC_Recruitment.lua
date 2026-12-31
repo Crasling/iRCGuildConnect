@@ -309,7 +309,9 @@ function Recruitment:ReceiveSync(parts, sender)
             and status ~= "BLOCKED" and status ~= "ANTISPAM" and status ~= "CLEAR") then
         return false
     end
-    return self:SetStatus(name, status, reason, timestamp, source ~= "" and source or sender, true)
+    source = source ~= "" and source or sender
+    if not iRC:GuildMemberHasPermission(source, "recruitment") then return false end
+    return self:SetStatus(name, status, reason, timestamp, source, true)
 end
 
 function Recruitment:RequestSync()

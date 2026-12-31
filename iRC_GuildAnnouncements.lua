@@ -26,7 +26,6 @@ Announcements.Icons = {
     selfFound = "Interface\\AddOns\\iRC\\Images\\Icons\\SF_Icon.blp",
     guildFound = "Interface\\AddOns\\iRC\\Images\\Icons\\GF_Icon.blp",
     guildMaster = "Interface\\AddOns\\iRC\\Images\\Icons\\GM_Icon.blp",
-    creator = "Interface\\AddOns\\iRC\\Images\\Icons\\The_Creator_Quill_256.blp",
     officer1 = "Interface\\AddOns\\iRC\\Images\\Icons\\Officer1_Icon.blp",
     violation = "Interface\\AddOns\\iRC\\Images\\Icons\\X_Icon.blp",
 }
@@ -34,11 +33,11 @@ Announcements.Icons = {
 -- Only one earned badge is placed before a normal chat message. Safety states
 -- take priority over cosmetic or rank badges.
 local DEFAULT_ICON_PRIORITY = {
-    "death", "violation", "creator", "guildMaster",
+    "death", "violation", "guildMaster",
     "officer1", "selfFound", "guildFound",
 }
 
-local rosterReference, rosterGuildKey, rosterRanks, rosterMembers = nil, nil, {}, {}
+local rosterReference, rosterGuildKey, rosterMembers = nil, nil, {}
 
 -- Icon eligibility ----------------------------------------------------------
 
@@ -53,9 +52,9 @@ local function isHardcoreDeathProfile(profile)
         and profile.deadGuid == profile.guid
 end
 
-local function sanitizePublicIconKind(kind, name)
+local function sanitizePublicIconKind(kind)
     if kind == "death" and not iRC:IsOfficialHardcoreRealm() then return "none" end
-    if kind == "creator" and not iRC:IsTestAdminName(name) then return "none" end
+    if kind == "creator" then return "none" end
     return kind
 end
 
@@ -77,16 +76,15 @@ local function getRosterRank(name)
     if not guildKey or not iRC.GetGuildRosterSnapshot then return nil end
     local roster = iRC:GetGuildRosterSnapshot()
     if roster ~= rosterReference or guildKey ~= rosterGuildKey then
-        rosterReference, rosterGuildKey, rosterRanks, rosterMembers = roster, guildKey, {}, {}
+        rosterReference, rosterGuildKey, rosterMembers = roster, guildKey, {}
         for _, member in ipairs(roster) do
             local memberKey = publicNameKey(member.name)
             if memberKey then
-                rosterRanks[memberKey] = member.rankIndex
                 rosterMembers[memberKey] = member
             end
         end
     end
-    return rosterRanks[publicNameKey(name)]
+    return iRC:GetGuildMemberRankIndex(name)
 end
 
 local function getRosterMember(name)
@@ -97,7 +95,6 @@ end
 function Announcements:GetUnlockedIcons(name)
     local unlocked = {}
     if type(name) ~= "string" or name == "" then return unlocked end
-    if iRC:IsTestAdminName(name) then unlocked.creator = true end
     local key = iRC:NormalizeName(name)
     local isSelf = key == iRC:NormalizeName(iRC:GetPlayerName())
     local rank = getRosterRank(name)
@@ -108,14 +105,13 @@ function Announcements:GetUnlockedIcons(name)
         if isSelf and iRCCharDB and iRCCharDB.hideChatIcon == true and not unlocked.death then return {} end
         return unlocked
     end
-    local guildMasterRank = math.max(0, math.min(9,
-        math.floor(tonumber(connection and connection.guildMasterRank) or 0)))
+    local guildMasterRank = iRC:GetGuildMasterRank(connection)
     if rank == 0 or guildMasterRank > 0 and rank <= guildMasterRank then
         unlocked.guildMaster = true
     else
         if connection and connection.active == true then
-            for permission, defaultRank in pairs(iRC.DefaultRankPermissions) do
-                local delegatedRank = tonumber(connection.rankPermissions and connection.rankPermissions[permission]) or defaultRank
+            for permission in pairs(iRC.DefaultRankPermissions) do
+                local delegatedRank = iRC:GetGuildRankPermission(permission, connection)
                 if rank <= delegatedRank then
                     unlocked.officer1 = true
                     break
@@ -260,7 +256,7 @@ function Announcements:GetPublicChatIcon(name)
     local key = publicNameKey(name)
     local entry = key and publicIcons[key]
     if entry and entry.expiresAt > time() then
-        local kind = sanitizePublicIconKind(entry.kind, name)
+        local kind = sanitizePublicIconKind(entry.kind)
         if kind == "none" then
             -- No badge is a valid cached answer, not a reason to ask again on
             -- the author's next line of chat.
@@ -284,17 +280,17 @@ function Announcements:ReceiveIconWire(message, distribution, sender)
         local _, ownKind = self:GetDefaultChatIcon(iRC:GetPlayerName())
         sendIconWire("ICON_STATUS\t" .. ICON_WIRE_VERSION .. "\t" .. (ownKind or "none"), sender)
     elseif kind == "ICON_STATUS" and pendingRequests[key] and pendingRequests[key] > time() then
-        if value ~= "none" and not self.Icons[value] then return end
+        if type(value) ~= "string" then return end
         -- Remote clients may claim an icon, but this client decides whether
         -- that claim is valid for the sender and the current realm.
-        value = sanitizePublicIconKind(value, sender)
+        value = sanitizePublicIconKind(value)
+        if value ~= "none" and not self.Icons[value] then return end
         pendingRequests[key] = nil
         publicIcons[key] = { kind = value, expiresAt = time() + PUBLIC_ICON_TTL }
     end
 end
 
 local ICON_HELP = {
-    creator = { "CHAT_ICON_CREATOR_TITLE", "CHAT_ICON_CREATOR_DESC" },
     death = { "CHAT_ICON_DEATH_TITLE", "CHAT_ICON_DEATH_DESC" },
     level60 = { "CHAT_ICON_LEVEL60_TITLE", "CHAT_ICON_LEVEL60_DESC" },
     selfFound = { "CHAT_ICON_SELF_FOUND_TITLE", "CHAT_ICON_SELF_FOUND_DESC" },
@@ -492,23 +488,14 @@ function Announcements:CheckProfessionMilestones(skills, names)
     return sentAny
 end
 
-function Announcements:SendTest(kind)
-    if not iRC:IsTestAdmin() or not iRC:IsGuildConnectionActive() or not SendChatMessage then return false end
-    if kind == "death" and not iRC:IsOfficialHardcoreRealm() then return false end
-    local message = kind == "death" and iRC:Text("CHAT_ANNOUNCE_TEST_DEATH") or kind == "level60" and iRC:Text("CHAT_ANNOUNCE_TEST_LEVEL60")
-    if not message then return false end
-    return pcall(SendChatMessage, message, "GUILD")
-end
-
 local function addGuildAnnouncementIcon(chatFrame, _, message, author, ...)
     if iRC:IsSecretValue(message) or iRC:IsSecretValue(author) then return false end
     if type(message) ~= "string" or not author or author == "" then return false end
     local icon, iconKind
     if iRC:IsOfficialHardcoreRealm()
-        and (message == iRC:Text("CHAT_ANNOUNCE_DEATH") or message == iRC:Text("CHAT_ANNOUNCE_TEST_DEATH")) then
+        and message == iRC:Text("CHAT_ANNOUNCE_DEATH") then
         icon, iconKind = Announcements.Icons.death, "death"
-    elseif message == iRC:Text("CHAT_ANNOUNCE_LEVEL", 60) or message == iRC:Text("CHAT_ANNOUNCE_LEVEL60")
-        or message == iRC:Text("CHAT_ANNOUNCE_TEST_LEVEL60") then icon, iconKind = Announcements.Icons.level60, "level60" end
+    elseif message == iRC:Text("CHAT_ANNOUNCE_LEVEL", 60) or message == iRC:Text("CHAT_ANNOUNCE_LEVEL60") then icon, iconKind = Announcements.Icons.level60, "level60" end
     local hideAll = iRCCharDB and iRCCharDB.hideAllChatIcons == true
     local identity = altIdentityLink(author)
     if hideAll and not icon and not identity then return false end

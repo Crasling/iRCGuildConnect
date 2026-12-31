@@ -2,6 +2,15 @@
 iRC - Changelog
 ================================================================================
 
+v0.8.4 - Layer Recognition
+--------------------------------------------------------------------------------
+[ADDED] The Layer Panel recognizes previously visited layers using recent NPC observations.
+[ADDED] Extra party invites are declined for five seconds after leaving an iRC-requested layer swap group.
+[IMPROVED] Layer numbers are zone-specific and update after confirmed swaps, even without nearby NPCs.
+[FIXED] Temporary zone readings and flight paths no longer create extra layer numbers. Previous visits expire after one hour.
+[FIXED] Raid boss progress is revalidated per character to prevent alts from inheriting kills.
+[FIXED] Onyxia's Lair retains confirmed character kills after a raid reset.
+
 v0.8.3 - Guild Progress & Layers
 --------------------------------------------------------------------------------
 [ADDED] Guild Progress shows confirmed raid boss kills for each character and boss totals for the guild.

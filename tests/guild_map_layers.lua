@@ -296,6 +296,15 @@ end
 local worldMap, otherZoneUnit = 1415, nil
 C_Map.GetBestMapForUnit = function(unit) return unit == otherZoneUnit and 1416 or worldMap end
 C_ChatInfo = { RegisterAddonMessagePrefix = function() return 0 end }
+local layerPoll, initialQuotaTicker
+C_Timer.NewTicker = function(delay, callback)
+    local ticker = { run = callback, Cancel = function(self) self.cancelled = true end }
+    if delay == 20 then layerPoll = callback else
+        assert(delay == 1)
+        initialQuotaTicker = ticker
+    end
+    return ticker
+end
 timers, guids = {}, {}
 assert(loadfile(root .. "iRC_GuildMap.lua"))("iRC", private)
 map, events = addon.GuildMap, frames[#frames]
@@ -306,10 +315,10 @@ end
 fire("PLAYER_LOGIN")
 fire("ADDON_LOADED", addon.Name)
 fire("PLAYER_ENTERING_WORLD")
-assert(panel.value.text == "Detecting layer" and panel.value.fontSize == 14,
-    "login shows a compact status until an NPC confirms a layer")
+assert(panel.value.text == "Layer 1?" and panel.value.fontSize == 14,
+    "login immediately shows a compact provisional visit without an NPC")
 advance(1.3)
-assert(panel.shown and panel.value.text == "Detecting layer")
+assert(panel.shown and panel.value.text == "Layer 1?" and #addon.LocalLayerReader:GetReading(worldMap).entry.guidOrder == 0)
 guids.mouseover = secretValue
 fire("UPDATE_MOUSEOVER_UNIT")
 guids.softfriend = "Player-0-123"
@@ -317,14 +326,14 @@ fire("PLAYER_SOFT_FRIEND_CHANGED")
 guids.softfriend = "Creature-0-9321-1-8001-100-1"
 otherZoneUnit = "softfriend"
 fire("PLAYER_SOFT_FRIEND_CHANGED")
-assert(panel.value.text == "Detecting layer", "secret, player, and neighboring zone GUIDs provide no evidence")
+assert(#addon.LocalLayerReader:GetReading(worldMap).entry.guidOrder == 0, "secret, player, and neighboring zone GUIDs provide no evidence")
 otherZoneUnit = nil
 function UnitPlayerControlled() return true end
 fire("PLAYER_SOFT_FRIEND_CHANGED")
-assert(panel.value.text == "Detecting layer", "a player-controlled NPC cannot establish the layer")
+assert(#addon.LocalLayerReader:GetReading(worldMap).entry.guidOrder == 0, "a player-controlled NPC cannot establish the layer")
 function UnitPlayerControlled() return false end
 fire("PLAYER_SOFT_FRIEND_CHANGED")
-assert(panel.value.text == "Current layer", "one valid NPC establishes the current layer")
+assert(panel.value.text == "Layer 1?", "one valid NPC establishes a provisional local visit")
 guids.target = guids.softfriend
 guids.mouseover = guids.target
 assert(not map:GetLocalLayer() and not map:BroadcastLocalLayer(true),
@@ -332,21 +341,23 @@ assert(not map:GetLocalLayer() and not map:BroadcastLocalLayer(true),
 readsBefore, requestsBefore, broadcastsBefore = guidReads, #requests, #broadcasts
 fire("PLAYER_TARGET_CHANGED")
 fire("UPDATE_MOUSEOVER_UNIT")
-assert(guidReads == readsBefore, "established readings stop querying GUIDs until context changes")
+assert(guidReads > readsBefore and #addon.LocalLayerReader:GetReading(worldMap).entry.guidOrder == 1,
+    "duplicate observations cannot add a second NPC to the current visit")
 
 fire("SHARD_TRANSFER")
 fire("PLAYER_ENTERING_WORLD")
-assert(panel.value.text == "Detecting layer", "a transfer waits for a fresh NPC")
+assert(panel.value.text == "Layer 2 · New", "a transfer immediately advances the visit without an NPC")
 advance(3.3)
-assert(panel.value.text == "Detecting layer", "pre-transfer NPCs cannot confirm the new reading")
+assert(panel.value.text == "Layer 2 · New" and #addon.LocalLayerReader:GetReading(worldMap).entry.guidOrder == 0,
+    "pre-transfer NPCs cannot confirm the new reading")
 guids.nameplate1 = "Vehicle-0-9321-1-8003-100-3"
 C_NamePlate = { GetNamePlates = function() return {{ namePlateUnitToken = "nameplate1" }} end }
-assert(map:RefreshLocalLayerEvidence() and panel.value.text == "Layer changed",
+assert(map:RefreshLocalLayerEvidence() and panel.value.text == "Layer 2 · New",
     "one fresh nameplate confirms the post-transfer reading")
-advance(4.9)
-assert(panel.value.text == "Layer changed", "the status stays for five seconds after confirmation")
+advance(1.6)
+assert(panel.value.text == "Layer 2 · New", "the status stays for five seconds after the transfer")
 advance(0.15)
-assert(panel.value.text == "Current layer", "the panel returns to current without a new unit event")
+assert(panel.value.text == "Layer 2?", "the panel returns to the provisional number without a new unit event")
 assert(#requests == requestsBefore and #broadcasts == broadcastsBefore and transitions == 2,
     "the new reader sends no layer queries, observations, or transitions")
 local rows = addon.LocalLayerReader:GetLayerReferenceRows(worldMap, now)
@@ -377,8 +388,8 @@ function addon:Print(message) report[#report + 1] = message end
 SlashCmdList.IRC("layers")
 addon.Print = originalPrint
 assert(report[1] == addon.L.LAYER_WORLD_REFERENCES_ZONE
-    and report[2] == "Layer 1 - 9321-1-1415 [LayerSwap 9321-8001] (possible match with Layer 2)"
-    and report[3] == "Layer 2 - 9321-1-1415 [LayerSwap 9321-8003] (possible match with Layer 1)"
+    and report[2] == "Layer 1 - 9321-1-1415 [LayerSwap 9321-8001] (1 NPC observations) (shared reference with Layer 2)"
+    and report[3] == "Layer 2 - 9321-1-1415 [LayerSwap 9321-8003] (1 NPC observations) (shared reference with Layer 1)"
     and report[4] == addon.L.LAYER_WORLD_REFERENCE_LIMIT and #report == 4,
     "the layers command shows both references from each NPC and explains possible matches")
 local function clickSwap()
@@ -424,7 +435,7 @@ assert(tooltipLines[addon.L.LAYER_LOCAL_READING_DESC] < tooltipLines[addon.L.LAY
 local zoneRecord = { start = time() - 747, moves = {} }
 for index = 1, 7 do zoneRecord.moves[index] = zoneRecord.start + index - 1 end
 LayerSwapDB = { limit = { who = addon:GetPlayerName(), zones = { [tostring(worldMap)] = zoneRecord } } }
-local ticker
+local ticker = initialQuotaTicker
 C_Timer.NewTicker = function(delay, callback)
     assert(delay == 1)
     ticker = { run = callback, Cancel = function(self) self.cancelled = true end }
@@ -518,7 +529,7 @@ assert(#mapPackets == messagesBefore + 1 and mapPackets[#mapPackets]:match("^SHA
     "hover asks the group once per cooldown")
 confirmation("SHARD_CHECK_REPLY", 1, 1, own)
 advance(1.1)
-assert(panel.value.text == "Current layer" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 2
+assert(panel.value.text == "Layer 2?" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 2
     and #mapPackets == messagesBefore + 1,
     "a reply from another shard cannot change the layer number")
 advance(15)
@@ -530,14 +541,14 @@ confirmation("SHARD_CHECK_REPLY", 1, 1, own)
 assert(not addon.LocalLayerReader:GetReading(worldMap).peerConfirmed)
 confirmation("SHARD_CHECK_REPLY", 2, 1, own)
 advance(1.1)
-assert(panel.value.text == "Current layer" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 1
+assert(panel.value.text == "Layer 1" and addon.LocalLayerReader:GetReading(worldMap).entry.number == 1
     and addon.LocalLayerReader:GetReading(worldMap).peerConfirmed
     and mapPackets[#mapPackets]:match("^SHARD_CHECK_RESULT"),
     "same-layer iRC peers agree on a number and distribute it back to participants")
 
 worldMap = 1416
 fire("ZONE_CHANGED_NEW_AREA")
-assert(panel.value.text == "Detecting layer", "a different zone discards the previous layer reading")
+assert(panel.value.text == "Layer 1?", "a different zone begins a new provisional visit")
 combat = true
 readsBefore = guidReads
 advance(1.3)
@@ -556,7 +567,7 @@ local lateMapReader = addon.LocalLayerReader
 lateMapReader:Reset(nil, now, "world")
 lateMapReader:Reset(nil, now, "transfer")
 lateMapReader:Reset(1416, now + 2, "zone")
-assert(lateMapReader:GetStatus(1416, now + 2) == "transfer", "a delayed player map does not discard the transfer")
+assert(lateMapReader:GetStatus(1416, now + 2) == "new", "a delayed player map creates the provisional transfer visit")
 assert(lateMapReader:Observe(1416, "late1", 1, now + 4) and lateMapReader:GetStatus(1416, now + 4) == "new")
 
 partySize = 0
@@ -624,7 +635,7 @@ fire("PLAYER_TARGET_CHANGED")
 checkID = tonumber(mapPackets[#mapPackets]:match("^SHARD_CHECK_REQUEST\t%d+\t(%d+)"))
 whisperConfirmation("SHARD_CHECK_REPLY", checkID, 1, "Nearby Peer", own)
 advance(1.1)
-assert(panel.value.text == "Layer changed" and lateMapReader:GetReading(worldMap).entry.number == 1
+assert(panel.value.text == "Layer 1 · New" and lateMapReader:GetReading(worldMap).entry.number == 1
     and sentTo == "Nearby-Peer"
     and mapPackets[#mapPackets]:match("^SHARD_CHECK_RESULT"),
     "targeting a visible player matches the lower layer number and sends the agreement back")
@@ -723,7 +734,7 @@ assert(hostOptionClicks == 3 and hosting, "a grouped login does not remove any L
 assert(#swapActions == 1, "only requesting the swap calls a LayerSwap slash command")
 print("PASS: LayerSwap hosting switches off quietly after opted-in solo logins and shard jumps")
 
-local popup, groupedGUID, accepts, leaves = false, nil, 0, 0
+local popup, groupedGUID, accepts, leaves, declines = false, nil, 0, 0, 0
 local swapMessages = {}
 function addon:Print(message) swapMessages[#swapMessages + 1] = message end
 local chatColor, resetColor = addon.Colors.iRC, addon.Colors.Reset
@@ -745,6 +756,10 @@ function StaticPopup_Hide(which)
     popup = false
 end
 function AcceptGroup() accepts = accepts + 1 end
+function DeclineGroup()
+    declines = declines + 1
+    fire("PARTY_INVITE_CANCEL")
+end
 C_PartyInfo = {
     IsGUIDInGroup = function(guid, category)
         assert(category == 1)
@@ -757,9 +772,9 @@ C_PartyInfo = {
         fire("GROUP_LEFT", 1)
     end,
 }
-local function invite(guid)
+local function invite(guid, questSession)
     popup = true
-    fire("PARTY_INVITE_REQUEST", "Nearby Peer", false, false, false, true, true, false, guid, false)
+    fire("PARTY_INVITE_REQUEST", "Nearby Peer", false, false, false, true, true, false, guid, questSession == true)
 end
 local function join(guid, category)
     grouped, groupedGUID = true, guid
@@ -777,7 +792,7 @@ advance(0)
 join(inviterGUID)
 fire("SHARD_TRANSFER")
 advance(0)
-assert(accepts == 0 and leaves == 0, "ordinary invites and shard changes do not automate grouping")
+assert(accepts == 0 and leaves == 0 and declines == 0, "ordinary invites and shard changes do not automate grouping")
 assert(#swapMessages == 0, "ordinary grouping does not print swap messages")
 
 resetParty()
@@ -800,6 +815,26 @@ assert(#swapMessages == 4 and swapMessages[3] == chatColor .. addon.L.LAYER_SWAP
     and swapMessages[4] == chatColor .. addon.L.LAYER_SWAP_LEAVING .. resetColor,
     "the confirmed swap prints each stage in order, once, in iRC's chat color")
 
+invite(otherGUID)
+advance(0)
+assert(declines == 1 and not popup and accepts == 1, "an extra invite after the automatic leave is declined and hidden")
+invite(inviterGUID)
+advance(0)
+assert(declines == 2 and not popup and #swapMessages == 5
+    and swapMessages[5] == chatColor .. addon.L.LAYER_SWAP_DECLINED_EXTRA .. resetColor,
+    "multiple extra invites are declined with one status message")
+invite(otherGUID)
+invite(inviterGUID, true)
+advance(0)
+assert(declines == 2 and popup, "a replacement quest-sync invite is left alone")
+popup = false
+fire("PARTY_INVITE_CANCEL")
+invite(otherGUID)
+popup = false
+fire("PARTY_INVITE_CANCEL")
+advance(0)
+assert(declines == 2, "cancelled extra invites cannot be declined later")
+
 clickSwap()
 advance(10.1)
 invite(inviterGUID)
@@ -808,7 +843,7 @@ join(inviterGUID)
 fire("SHARD_TRANSFER")
 advance(0)
 assert(accepts == 1 and leaves == 1, "late invites and their manually joined groups stay manual")
-assert(#swapMessages == 5 and swapMessages[5] == requestMessage,
+assert(#swapMessages == 6 and swapMessages[6] == requestMessage,
     "a late invite does not add messages after the request")
 
 resetParty()
@@ -842,4 +877,327 @@ clickSwap()
 advance(0)
 assert(accepts == 3, "a swap click does not accept an invite that was already open")
 
+resetParty()
+advance(10.1)
+clickSwap()
+invite(inviterGUID)
+advance(0)
+join(inviterGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(accepts == 4 and leaves == 2)
+clickSwap()
+invite(otherGUID)
+advance(0)
+assert(accepts == 5 and declines == 2, "a new swap request immediately overrides the decline window")
+join(otherGUID)
+fire("SHARD_TRANSFER")
+advance(0)
+assert(leaves == 3)
+advance(5.1)
+invite(inviterGUID)
+advance(0)
+assert(declines == 2 and popup, "invites after the five-second cleanup window remain manual")
+resetParty()
+
 print("PASS: only a recent Layer Panel request accepts an invite and leaves its swap party on transfer")
+print("PASS: the post-swap decline window handles extra, replacement, cancelled and expired invites without blocking a new swap request.")
+
+do
+    -- Exercise the production panel with two different visit histories and a
+    -- return to the first, using the same reader instance as the Guild Map.
+    worldMap = 15000
+    lateMapReader:Reset(worldMap, now, "zone")
+    advance(1.1)
+    local firstNPC, secondNPC = "Creature-0-135-1-42-200-100", "Creature-0-246-1-84-201-101"
+    lateMapReader:Observe(worldMap, firstNPC, 135, now, "135-1-15000")
+    lateMapReader:Observe(worldMap, secondNPC, 246, now, "246-1-15000")
+    map:UpdateLocalLayerDisplay()
+    assert(panel.value.text == "Layer 1?")
+    lateMapReader:Reset(worldMap, now, "transfer")
+    advance(3.2)
+    lateMapReader:Observe(worldMap, "Creature-0-135-1-42-200-300", 135, now, "135-1-15000")
+    map:UpdateLocalLayerDisplay()
+    assert(panel.value.text == "Layer 2 · New")
+    advance(9)
+    lateMapReader:Reset(worldMap, now, "transfer")
+    advance(3.2)
+    lateMapReader:Observe(worldMap, firstNPC, 135, now, "135-1-15000")
+    lateMapReader:Observe(worldMap, secondNPC, 246, now, "246-1-15000")
+    map:UpdateLocalLayerDisplay()
+    assert(panel.value.text == "Layer 1 · Back", "the recognized visit displays the original number")
+    advance(5.1)
+    assert(panel.value.text == "Layer 1", "the return announcement expires without another NPC event")
+end
+
+do
+    worldMap, guids, C_NamePlate = 15001, {}, nil
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert(panel.value.text == "Layer 1?" and #lateMapReader:GetReading(worldMap).entry.guidOrder == 0)
+    fire("SHARD_TRANSFER")
+    assert(panel.value.text == "Layer 2 · New")
+    advance(25)
+    assert(layerPoll, "the low-frequency fallback scan starts at login")
+    layerPoll()
+    assert(panel.value.text == "Layer 2?" and #lateMapReader:GetReading(worldMap).entry.guidOrder == 0,
+        "no nameplates or NPCs cannot stall a provisional visit")
+    fire("SHARD_TRANSFER")
+    assert(panel.value.text == "Layer 3 · New")
+    local entries = lateMapReader:GetLayerReferenceRows(worldMap, now)
+    assert(#entries == 3 and entries[3].npcCount == 0 and #entries[3].references == 0,
+        "unobserved visits retain independent provisional numbers")
+
+    worldMap = nil
+    fire("SHARD_TRANSFER")
+    assert(panel.value.text == "Layer changed", "a transfer with an unavailable map still shows its status")
+    advance(25)
+    assert(panel.value.text == "Layer ?", "the missing-map fallback does not get stuck detecting")
+    worldMap = 15002
+    layerPoll()
+    assert(panel.value.text == "Layer 1?" and #lateMapReader:GetReading(worldMap).entry.guidOrder == 0,
+        "a map becoming readable after the scheduled scans recovers through the fallback ticker")
+    visibleUnit = "target"
+    guids.target = "Creature-0-357-1-12-500-001"
+    advance(1.1)
+    assert(map:RefreshLocalLayerEvidence() and #lateMapReader:GetReading(worldMap).entry.guidOrder == 1,
+        "a later target can add evidence even without nameplates")
+    visibleUnit = nil
+    print("PASS: provisional visits advance without NPCs, nameplates or an immediately available map.")
+end
+
+do
+    -- A single successful swap may emit multiple shard/world/zone events,
+    -- and the map can temporarily report a continent or no map at all.
+    worldMap, guids, C_NamePlate = 15003, {}, nil
+    fire("ZONE_CHANGED_NEW_AREA")
+    local zone = worldMap
+    local first = assert(lateMapReader:GetReading(zone))
+    assert(first.entry.number == 1)
+    advance(1.2)
+    lateMapReader:Observe(zone, "azshara-npc-1", 1, now)
+    lateMapReader:Observe(zone, "azshara-npc-2", 1, now)
+    fire("SHARD_TRANSFER")
+    local second = assert(lateMapReader:GetReading(zone))
+    assert(second.entry.number == 2)
+    fire("SHARD_TRANSFER")
+    advance(0.2)
+    fire("SHARD_TRANSFER")
+    assert(lateMapReader:GetReading(zone) == second, "duplicate transfers must keep the original visit")
+    advance(12)
+    fire("PLAYER_ENTERING_WORLD")
+    assert(lateMapReader:GetReading(zone) == second, "even a delayed same-zone world event must keep the visit")
+
+    worldMap = nil
+    fire("ZONE_CHANGED_NEW_AREA")
+    fire("PLAYER_ENTERING_WORLD")
+    assert(lateMapReader:GetReading(zone) == second, "temporarily unavailable map must preserve session history")
+    local getMapInfo = C_Map.GetMapInfo
+    C_Map.GetMapInfo = function(id)
+        if id == 13 then return { mapType = 2 } end
+        return getMapInfo(id)
+    end
+    worldMap = 13
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert(lateMapReader:GetReading(zone) == second, "a temporary continent map cannot start a visit")
+    worldMap = zone
+    fire("ZONE_CHANGED_NEW_AREA")
+    C_Map.GetMapInfo = getMapInfo
+    assert(lateMapReader:GetReading(zone) == second and #lateMapReader:GetLayerReferenceRows(zone, now) == 2)
+
+    fire("SHARD_TRANSFER")
+    local third = assert(lateMapReader:GetReading(zone))
+    assert(third.entry.number == 3, "the second actual swap must allocate the third local visit")
+    fire("SHARD_TRANSFER")
+    advance(12)
+    fire("PLAYER_ENTERING_WORLD")
+    assert(lateMapReader:GetReading(zone) == third and #lateMapReader:GetLayerReferenceRows(zone, now) == 3)
+    print("PASS: duplicate shard notifications, delayed world events and transient map readings cannot inflate layer numbers.")
+end
+
+do
+    local reader = lateMapReader
+    local firstZone, secondZone = 1447, 1452 -- Azshara and Winterspring
+    worldMap = firstZone
+    reader:Reset(firstZone, now, "zone")
+    advance(1.2)
+    reader:Observe(firstZone, "azshara-border-npc-a", 1, now)
+    reader:Observe(firstZone, "azshara-border-npc-b", 1, now)
+    assert(reader:GetReading(firstZone).entry.number == 1)
+
+    -- A transfer can arrive while the client still reports Azshara, even
+    -- though the next valid map reading belongs to Winterspring.
+    reader:Reset(firstZone, now, "transfer")
+    assert(reader:GetReading(firstZone).entry.number == 2)
+    advance(0.5)
+    worldMap = secondZone
+    reader:Reset(secondZone, now, "zone")
+    assert(#reader:GetLayerReferenceRows(firstZone, now) == 1,
+        "a boundary transfer must not inflate the old zone's history")
+    assert(reader:GetReading(secondZone).entry.number == 1 and not reader:GetReading(firstZone),
+        "the destination starts its own independent sequence")
+
+    advance(12)
+    reader:Reset(secondZone, now, "transfer")
+    assert(reader:GetReading(secondZone).entry.number == 2)
+    advance(12)
+    worldMap = firstZone
+    reader:Reset(firstZone, now, "zone")
+    advance(1.2)
+    reader:Observe(firstZone, "azshara-border-npc-a", 1, now)
+    reader:Observe(firstZone, "azshara-border-npc-b", 1, now)
+    assert(reader:GetReading(firstZone).entry.number == 1 and reader:GetReading(firstZone).returned,
+        "returning to Azshara can recover its own earlier number")
+    assert(#reader:GetLayerReferenceRows(secondZone, now) == 2,
+        "a separate confirmed transfer remains in Winterspring even without NPC observations")
+    print("PASS: zone-boundary transfers keep each zone's layer records and numbering separate.")
+end
+
+do
+    local oldTaxi = UnitOnTaxi
+    local travelling = true
+    UnitOnTaxi = function() return travelling end
+    worldMap, guids, C_NamePlate = 15004, {}, nil
+    for _ = 1, 7 do
+        fire("ZONE_CHANGED_NEW_AREA")
+        fire("SHARD_TRANSFER")
+        advance(4)
+    end
+    assert(not lateMapReader:GetReading(worldMap) and #lateMapReader:GetLayerReferenceRows(worldMap, now) == 0,
+        "flight path updates cannot allocate phantom visits")
+    travelling = false
+    fire("PLAYER_CONTROL_GAINED")
+    assert(lateMapReader:GetReading(worldMap).entry.number == 1 and panel.value.text == "Layer 1?",
+        "the first ground visit starts at layer one")
+    map:SetLayerPanelShown(false)
+    local departedZone = worldMap
+    worldMap = 15005
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert(not lateMapReader:GetReading(departedZone),
+        "leaving a zone while the panel is hidden closes the active visit")
+    map:SetLayerPanelShown(true)
+    assert(lateMapReader:GetReading(worldMap).entry.number == 1)
+    UnitOnTaxi = oldTaxi
+    print("PASS: flight paths and hidden panels cannot accumulate or retain false zone allocations")
+end
+
+do
+    addon.GameBuild = "71091"
+    assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+    local session = addon.LocalLayerReader
+    local a1, a2, a3 = "Creature-0-123-1-45-100-001", "Creature-0-456-1-12-101-002", "Creature-0-789-1-34-102-003"
+    local b1, b2, b3 = "Creature-0-123-1-45-100-004", "Creature-0-456-1-12-101-005", "Creature-0-789-1-34-102-006"
+    local function sample(guid, at)
+        return session:Observe(1415, guid, 123, at, "123-1-1415", "123-45")
+    end
+
+    session:Reset(1415, 0, "world")
+    assert(sample(a1, 1) and session:GetReading(1415).provisional)
+    assert(not sample(a1, 2))
+    sample(a2, 2); sample(a3, 3)
+    local first = session:GetReading(1415).entry
+    assert(first.number == 1 and #first.guidOrder == 3 and not session:GetReading(1415).provisional)
+
+    session:Reset(1415, 20, "transfer")
+    assert(not sample(a1, 23) and not sample(a2, 31), "departed NPCs cannot contaminate the new visit after settling")
+    sample(b1, 23); sample(b2, 24); sample(b3, 25)
+    local second = session:GetReading(1415).entry
+    assert(second.number == 2 and second ~= first and #second.guidOrder == 3,
+        "equal partial world references never merge two visits")
+
+    session:Reset(1415, 40, "transfer")
+    sample(a1, 43)
+    assert(not session:GetReading(1415).returned and session:GetReading(1415).entry.number == 3)
+    assert(not sample(a1, 44), "the same NPC cannot count twice towards a return")
+    assert(sample(a2, 44))
+    local returned = session:GetReading(1415)
+    assert(returned.returned and returned.entry == first and returned.returnedAfter == 24)
+    assert(session:GetStatus(1415, 44) == "returned" and session:GetStatus(1415, 49) == "current")
+    assert(#session:GetLayerReferenceRows(1415, 45) == 2, "return discards the provisional extra number")
+    for index = 1, 250 do sample("Creature-0-1-1-1-100-" .. (100 + index), 50 + index) end
+    assert(#first.guidOrder <= 200, "the NPC history remains bounded")
+
+    session:Reset(1416, 310, "zone")
+    session:Observe(1416, b1, 123, 320)
+    session:Observe(1416, b2, 123, 321)
+    assert(not session:GetReading(1416).returned, "NPC history is scoped to the current zone")
+
+    session:Reset(1415, 4000, "zone")
+    sample(b1, 4010); sample(b2, 4011)
+    assert(not session:GetReading(1415).returned, "old observations expire instead of claiming a return")
+    assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+    local fresh = addon.LocalLayerReader
+    fresh:Reset(1415, 0, "world")
+    fresh:Observe(1415, a1, 123, 1); fresh:Observe(1415, a2, 123, 2)
+    assert(not fresh:GetReading(1415).returned and fresh:GetReading(1415).entry.number == 1,
+        "all world recognition data is session-local")
+    print("PASS: exact distinct NPC GUID matches recognize returned layers; stale, duplicate, cross-zone and expired evidence cannot.")
+end
+
+do
+    assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+    local reader = addon.LocalLayerReader
+    local zone = 1447
+    reader:Reset(zone, 0, "world")
+    reader:Observe(zone, "azshara-history-a", 1, 1)
+    reader:Observe(zone, "azshara-history-b", 1, 2)
+    local first = reader:GetReading(zone)
+    reader:Reset(zone, 20, "transfer")
+    local second = reader:GetReading(zone)
+    reader:Observe(zone, "azshara-history-c", 2, 23)
+    reader:Reset(zone, 40, "transfer")
+    local current = reader:GetReading(zone)
+    reader:Observe(zone, "azshara-history-a", 1, 43)
+    assert(current.matches[first.entry] and reader.departed == second.entry)
+
+    reader:PruneHistory(3700)
+    assert(not reader.labels[zone][first.id] and not reader.labels[zone][second.id],
+        "historical records must be removed even when the player does not change zones again")
+    assert(reader.labels[zone][current.id] == current.entry and reader:GetReading(zone) == current,
+        "the active visit is preserved even after an hour without NPC observations")
+    assert(current.entry.number == 1, "expired lower allocations release their numbers to the current zone")
+    assert(not current.matches[first.entry] and not reader.departed and not next(reader.stale),
+        "expired NPC evidence and historical references are released")
+    reader:Observe(zone, "azshara-history-new", 3, 3701)
+    reader:Reset(zone, 3710, "transfer")
+    assert(reader:GetReading(zone).entry.number == 2, "the next transfer follows the compacted active number")
+    print("PASS: inactive layer records and their evidence expire after one hour while the active visit remains valid.")
+end
+
+do
+    assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+    local reader = addon.LocalLayerReader
+    local azshara, nearby = 1447, 1452
+    for index = 1, 7 do
+        reader:Reset(azshara, index * 2, "zone")
+        reader:Reset(nearby, index * 2 + 1, "zone")
+    end
+    reader:Reset(azshara, 16, "zone")
+    assert(reader:GetReading(azshara).entry.number == 1 and #reader:GetLayerReferenceRows(azshara, 16) == 1,
+        "seven transient zone arrivals cannot turn the first real visit into Layer 8")
+
+    assert(loadfile(root .. "iRC_LocalLayer.lua"))("iRC", private)
+    reader = addon.LocalLayerReader
+    reader:Reset(nearby, 0, "world")
+    reader:Reset(azshara, 5, "transfer")
+    local arrival = reader:GetReading(azshara)
+    reader:Reset(azshara, 6.5, "transfer")
+    reader:Reset(azshara, 8, "transfer")
+    assert(reader:GetReading(azshara) == arrival and arrival.entry.number == 1,
+        "repeated shard notifications after a new map arrives keep its original layer number")
+    reader:Reset(azshara, 20, "transfer")
+    assert(reader:GetReading(azshara).entry.number == 2, "a later genuine transfer still advances")
+    for number = 3, 8 do reader:Reset(azshara, number * 20, "transfer") end
+    assert(reader:GetReading(azshara).entry.number == 8)
+    local oldVisit = reader:GetReading(azshara)
+    local longGap = 15 * 3600
+    reader:Reset(azshara, longGap, "zone")
+    assert(reader:GetReading(azshara) ~= oldVisit and reader:GetReading(azshara).provisional
+        and reader:GetReading(azshara).entry.number == 1
+        and #reader:GetLayerReferenceRows(azshara, longGap) == 1,
+        "a long gap clears expired allocations even when the previous active map never changed")
+    reader:Reset(nearby, longGap + 2, "zone")
+    reader:Reset(azshara, longGap * 2, "zone")
+    assert(reader:GetReading(azshara).entry.number == 1,
+        "re-entering Azshara more than 15 hours later begins a fresh local sequence")
+    print("PASS: transient arrivals, duplicate boundary transfers and fifteen-hour-old layer allocations")
+end

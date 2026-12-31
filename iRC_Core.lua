@@ -31,17 +31,6 @@ iRC.Prefix = "iRCConnV1"
 -- LayerSwap packets and the separate guild-map position schema are independent.
 iRC.GridWireVersion = "8"
 iRC.LayerWireVersion = "8"
-iRC.AdminWireVersion = "6"
--- Testing-only controls are locked to exact full character names. Forever may
--- transport the separating space as a hyphen; NormalizeName handles that wire
--- representation without widening access to another first or last name.
-iRC.TestAdminNames = {
-    "Crasling Mordaine",
-    "Crasling Veyrath",
-    "Crasling Vaelanar",
-    "Crasling Moohorn",
-    "Crasling Baldwin",
-}
 iRC.Frame = CreateFrame("Frame")
 iRC.GameVersion, iRC.GameBuild, iRC.GameBuildDate, iRC.GameTocVersion = GetBuildInfo()
 -- Client and runtime compatibility -----------------------------------------
@@ -824,7 +813,6 @@ local INCOMING_PREFIX_POLICIES = {
     iRCGridV1 = { distributions = { GUILD = true, WHISPER = true, CHANNEL = true } },
     iRCLayerV1 = { distributions = { GUILD = true, PARTY = true, RAID = true, WHISPER = true, CHANNEL = true } },
     iRCShardV1 = { distributions = { PARTY = true, RAID = true, WHISPER = true } },
-    iRCAdminV1 = { distributions = { WHISPER = true, CHANNEL = true } },
     iRCIconV1 = { distributions = { WHISPER = true } },
     iRCNotesV1 = { distributions = { GUILD = true, WHISPER = true }, guildWhispers = true },
     LayerSwap = { distributions = { GUILD = true, WHISPER = true, CHANNEL = true } },
@@ -843,6 +831,7 @@ local INCOMING_SCOPE_KINDS = {
         RECRUIT_REQUEST = true, RECRUIT_STATUS = true, RECRUITMENT_PERMISSION = true,
         ROSTER_HISTORY_PERMISSION = true, RULES = true, RULES_ACK = true, RULES_REQUEST = true,
     },
+    ["race-locked"] = { Q = true, E = true, S = true, A = true, G = true, R = true, W = true },
     ["guild-map"] = { MAP_LAYER = true, MAP_POS = true },
     ["chat-icons"] = { ICON_REQ = true, ICON_STATUS = true },
     ["member-notes"] = { NOTES_HELLO = true, NOTES_PERMS = true, NOTES_GRANTS = true,
@@ -857,8 +846,6 @@ local INCOMING_SCOPE_KINDS = {
     ["race-layer"] = { LAYER_STATE = true, LAYER_TRANSITION = true, LAYER_QUERY = true, LAYER_BOOK = true, LAYER_MISSING = true },
     ["race-layer-channel"] = { LAYER_STATE = true },
     ["layer-confirmation"] = { SHARD_CHECK_REQUEST = true, SHARD_CHECK_REPLY = true, SHARD_CHECK_RESULT = true },
-    ["race-admin"] = { ADMIN_PRESENCE_REQUEST = true, ADMIN_PRESENCE_RESPONSE = true },
-    ["race-admin-channel"] = { ADMIN_PRESENCE_REQUEST = true },
 }
 
 -- Incoming traffic filtering ------------------------------------------------
@@ -942,7 +929,7 @@ local trafficBuckets = { incoming = {}, outgoing = {} }
 local trafficTypeBuckets = {}
 local trafficFrame
 local monitoredPrefixes = {
-    iRCConnV1 = true, iRCGridV1 = true, iRCLayerV1 = true, iRCAdminV1 = true,
+    iRCConnV1 = true, iRCGridV1 = true, iRCLayerV1 = true,
     iRCIconV1 = true, iRCGFRoster = true,
     iRCNotesV1 = true,
 }
@@ -1005,7 +992,7 @@ function iRC:GetTrafficHotspots()
 end
 
 function iRC:SetTrafficMonitorEnabled(enabled)
-    enabled = enabled == true and (self:IsTestAdmin() or (self.Diagnostics and self.Diagnostics.enabled))
+    enabled = enabled == true and (self.Diagnostics and self.Diagnostics.enabled)
     self.TrafficMonitorEnabled = enabled
     if not enabled then
         if trafficFrame then trafficFrame:UnregisterAllEvents() end
@@ -1090,7 +1077,7 @@ function iRC:GetFunctionHotspots()
 end
 
 function iRC:SetFunctionProfilerEnabled(enabled)
-    enabled = enabled == true and (self:IsTestAdmin() or (self.Diagnostics and self.Diagnostics.enabled))
+    enabled = enabled == true and (self.Diagnostics and self.Diagnostics.enabled)
         and type(debugprofilestop) == "function"
     if enabled == self.FunctionProfilerEnabled then return end
     self.FunctionProfilerEnabled = enabled
@@ -1126,12 +1113,6 @@ local DEFAULT_SETTINGS = {
     memberListSort = "NAME",
     shareGlobalRaceGrid = true,
     debugMode = false,
-    testGuildMasterOverride = false,
-    suppressPresenceWarnings = false,
-    suppressRuleSending = false,
-    showTrafficMonitorForTesting = false,
-    showFunctionProfilerForTesting = false,
-    showOfficerSettingsForTesting = false,
     showAttentionReminders = true,
     excludeAltsFromGuildSnapshot = true,
     showGuildMap = true,
@@ -2076,6 +2057,7 @@ function iRC:GetConnection()
     classBreakdown.timestamp = math.max(0, math.floor(tonumber(classBreakdown.timestamp) or 0))
     classBreakdown.editedBy = tostring(classBreakdown.editedBy or "")
     connection.rankPermissions = connection.rankPermissions or {}
+    connection.rankPermissionAuthors = type(connection.rankPermissionAuthors) == "table" and connection.rankPermissionAuthors or {}
     connection.memberPermissions = connection.memberPermissions or {}
     connection.guildMasterRank = math.max(0, math.min(9,
         math.floor(tonumber(connection.guildMasterRank) or 0)))
@@ -2194,83 +2176,94 @@ function iRC:RecordRelayReceipt(package, sender, createdBy, createdAt, public)
     receipts[package] = record
 end
 
-function iRC:IsGuildAdmin()
-    if self:IsGuildMaster() then return true end
-    if not GetGuildInfo then return false end
-    local _, _, rankIndex = GetGuildInfo("player")
-    return type(rankIndex) == "number" and rankIndex <= 1
-end
-
 function iRC:GetPlayerGuildRankIndex()
-    -- Guild roster data and test overrides must never grant a rank while the
-    -- character is not currently in a guild.
+    -- Guild roster data must only grant a rank while the character is in a guild.
     if not self:IsInGuildConnection() then return nil end
-    if self:IsTestAdminGuildMaster() then return 0 end
     local rankIndex
     if GetGuildInfo then
         local _, _, playerRankIndex = GetGuildInfo("player")
         rankIndex = playerRankIndex
     end
-    if type(rankIndex) ~= "number" then rankIndex = self:GetGuildMemberRankIndex(self:GetPlayerName()) end
-    return type(rankIndex) == "number" and rankIndex or nil
+    if self:IsSecretValue(rankIndex) or type(rankIndex) ~= "number" then
+        rankIndex = self:GetGuildMemberRankIndex(self:GetPlayerName())
+    end
+    return not self:IsSecretValue(rankIndex) and type(rankIndex) == "number" and rankIndex >= 0 and rankIndex or nil
 end
 
 function iRC:GetGuildMemberRankIndex(name)
-    if not name or not GetNumGuildMembers or not GetGuildRosterInfo then return nil end
+    local wanted = self:NormalizeName(name)
+    if wanted == "" or not GetNumGuildMembers or not GetGuildRosterInfo then return nil end
+    if self.GetCachedNativeGuildRank then
+        local rank, valid = self:GetCachedNativeGuildRank(wanted)
+        if valid then return rank end
+    end
     for index = 1, GetNumGuildMembers(true) do
         local memberName, _, rankIndex = GetGuildRosterInfo(index)
-        if self:NormalizeName(memberName) == self:NormalizeName(name) then return rankIndex end
+        if self:NormalizeName(memberName) == wanted then
+            return not self:IsSecretValue(rankIndex) and type(rankIndex) == "number" and rankIndex >= 0 and rankIndex or nil
+        end
     end
     return nil
 end
 
 function iRC:HasGuildPermission(permission)
+    if self.DefaultRankPermissions[permission] == nil then return false end
     local connection = self:GetConnection()
-    if not connection then return false end
-    -- Delegated authority belongs to the guild's active authoritative
-    -- connection. Stale, disabled, or partially initialized connections must
-    -- never expose management tools from cached/default rank thresholds.
-    if connection.active ~= true then return false end
-    -- Bootstrap is a local participation mode, not guild authorization. It
-    -- must not grant management authority from default rank permissions.
-    if connection.rulesBootstrap == true then return false end
-    if self:IsGuildMaster() then return true end
-    local ownEntry = connection.memberPermissions
-        and connection.memberPermissions[self:NormalizeName(self:GetPlayerName())]
-    if ownEntry and ownEntry.permissions and ownEntry.permissions[permission] == true then return true end
+    if not connection or connection.active ~= true or connection.rulesBootstrap == true then return false end
     local rankIndex = self:GetPlayerGuildRankIndex()
-    local allowed = connection.rankPermissions and tonumber(connection.rankPermissions[permission])
-    if allowed == nil then allowed = self.DefaultRankPermissions[permission] end
-    return rankIndex ~= nil and allowed ~= nil and rankIndex <= allowed
+    if rankIndex == nil then return false end
+    return self:GuildRankHasPermission(rankIndex, permission, connection)
+        or self:GetGuildMemberPermission(self:GetPlayerName(), permission, connection)
 end
 
-function iRC:GuildMemberHasPermission(name, permission)
-    if not name or self.DefaultRankPermissions[permission] == nil then return false end
-    if self:IsGuildMasterName(name) then return true end
-    local connection = self:GetConnection()
-    local entry = connection and connection.memberPermissions
-        and connection.memberPermissions[self:NormalizeName(name)]
-    if entry and entry.permissions and entry.permissions[permission] == true then return true end
-    return self:GuildRankHasPermission(self:GetGuildMemberRankIndex(name), permission)
+function iRC:GuildMemberHasPermission(name, permission, connection)
+    if self.DefaultRankPermissions[permission] == nil then return false end
+    local rankIndex = self:GetGuildMemberRankIndex(name)
+    if rankIndex == nil then return false end
+    connection = connection or self:GetConnection()
+    if not connection then return false end
+    return self:GuildRankHasPermission(rankIndex, permission, connection)
+        or self:GetGuildMemberPermission(name, permission, connection)
 end
 
-function iRC:GetGuildMemberPermission(name, permission)
-    local connection = self:GetConnection()
-    local entry = connection and connection.memberPermissions
-        and connection.memberPermissions[self:NormalizeName(name)]
-    return entry and entry.permissions and entry.permissions[permission] == true or false
+function iRC:GetGuildMemberPermission(name, permission, connection)
+    if self.DefaultRankPermissions[permission] == nil or self:NormalizeName(name) == "" then return false end
+    connection = connection or self:GetConnection()
+    local entry = connection and connection.memberPermissions and connection.memberPermissions[self:NormalizeName(name)]
+    if not entry then return false end
+
+    local isNotePermission = permission:sub(1, 5) == "notes"
+    if isNotePermission and entry.notePermissionsTimestamp and entry.notePermissionsTimestamp > 0 then
+        -- Only values actually approved by a verified note-permission sender
+        -- may grant access, even if an old client later edits the raw grant.
+        return type(entry.notePermissionProof) == "table" and entry.notePermissionProof[permission] == true
+            and self:IsGuildMasterName(entry.notePermissionsSource, connection)
+    end
+    local permissions = type(entry.permissionProof) == "table" and entry.permissionProof or entry.permissions
+    if not permissions or permissions[permission] ~= true then return false end
+    local sender = entry.permissionSender
+    if not sender then
+        local receipt = connection.managementConnectionStatus and connection.managementConnectionStatus.memberPermissions
+        if type(receipt) == "table" and tonumber(receipt.createdAt) == tonumber(entry.timestamp)
+            and self:NormalizeName(receipt.createdBy) == self:NormalizeName(entry.source) then
+            sender = receipt.relayedBy
+        end
+    end
+    return self:IsGuildMasterName(entry.source, connection) and self:IsGuildMasterName(sender, connection)
 end
 
 function iRC:GetGuildMemberPermissionEntries()
     local connection = self:GetConnection()
     local result = {}
     for _, entry in pairs(connection and connection.memberPermissions or {}) do
-        local count = 0
-        for _, permission in ipairs(self.PermissionOrder) do
-            if entry.permissions and entry.permissions[permission] == true then count = count + 1 end
-        end
-        if count > 0 then
-            result[#result + 1] = { name = entry.name, permissions = entry.permissions, count = count }
+        if self:GetGuildMemberRankIndex(entry.name) ~= nil then
+            local permissions, count = {}, 0
+            for _, permission in ipairs(self.PermissionOrder) do
+                if self:GetGuildMemberPermission(entry.name, permission, connection) then
+                    permissions[permission], count = true, count + 1
+                end
+            end
+            if count > 0 then result[#result + 1] = { name = entry.name, permissions = permissions, count = count } end
         end
     end
     table.sort(result, function(a, b) return self:NormalizeName(a.name) < self:NormalizeName(b.name) end)
@@ -2287,10 +2280,27 @@ function iRC:SetGuildMemberPermission(name, permission, enabled)
     local key = self:NormalizeName(fullName)
     local entry = connection.memberPermissions[key] or { permissions = {}, timestamp = 0 }
     entry.name = self:FormatPlayerName(fullName)
-    entry.permissions = entry.permissions or {}
+    -- Saving one permission must never confer the current GM's authority on
+    -- unrelated grants left in the database by an old test administrator.
+    local permissions = {}
+    for _, existing in ipairs(self.PermissionOrder) do
+        if self:GetGuildMemberPermission(fullName, existing, connection) then permissions[existing] = true end
+    end
+    entry.permissions = permissions
     entry.permissions[permission] = enabled == true and true or nil
-    entry.timestamp = math.max(time(), (tonumber(entry.timestamp) or 0) + 1)
+    entry.timestamp = math.max(time(), (tonumber(entry.timestamp) or 0) + 1, (tonumber(entry.notePermissionsTimestamp) or 0) + 1)
     entry.source = self:GetPlayerName()
+    entry.permissionSender = entry.source
+    -- Record precisely which grants the authorized editor just published.
+    entry.permissionProof, entry.notePermissionProof = {}, {}
+    for allowed in pairs(entry.permissions) do
+        if allowed:sub(1, 5) == "notes" then
+            entry.notePermissionProof[allowed] = true
+        else
+            entry.permissionProof[allowed] = true
+        end
+    end
+    entry.notePermissionsTimestamp, entry.notePermissionsSource = entry.timestamp, entry.source
     connection.memberPermissions[key] = entry
     self:RecordManagementConnectionStatus("permissions", entry.source, entry.timestamp,
         entry.source, entry.timestamp, "memberPermissions")
@@ -2300,21 +2310,47 @@ function iRC:SetGuildMemberPermission(name, permission, enabled)
     return true
 end
 
-function iRC:GetGuildRankPermission(permission)
-    local connection = self:GetConnection()
+local BASE_RANK_PERMISSIONS = {
+    verification = true, presence = true, incidents = true,
+    tradeExceptions = true, notifications = true, homepage = true,
+}
+
+function iRC:GetGuildRankPermission(permission, connection)
+    local defaultRank = self.DefaultRankPermissions[permission]
+    if defaultRank == nil then return 0 end
+    connection = connection or self:GetConnection()
     local value = connection and connection.rankPermissions and tonumber(connection.rankPermissions[permission])
-    if value == nil then value = self.DefaultRankPermissions[permission] end
-    return math.max(0, math.min(9, math.floor(tonumber(value) or 0)))
+    local proof = connection and connection.rankPermissionAuthors and connection.rankPermissionAuthors[permission]
+    if type(proof) == "table" then
+        local approved = tonumber(proof.rank)
+        if approved and approved >= 0 and approved <= 9 and approved == math.floor(approved)
+            and self:IsGuildMasterName(proof.source, connection) then return approved end
+        return 0
+    end
+    if value == nil then return defaultRank end
+    value = math.max(0, math.min(9, math.floor(value)))
+    if value == 0 then return 0 end
+    local source
+    if BASE_RANK_PERMISSIONS[permission] then
+        local receipt = connection.managementConnectionStatus and connection.managementConnectionStatus.rankPermissions
+        if type(receipt) == "table" and tonumber(receipt.createdAt) == tonumber(connection.rankPermissionsTimestamp) then
+            if self:NormalizeName(receipt.createdBy) ~= self:NormalizeName(receipt.relayedBy) then return 0 end
+            source = receipt.relayedBy
+        end
+    end
+    -- Defaults need no delegation, but old custom thresholds and any value
+    -- attributed to an unauthorized author must not widen access.
+    if not source then return value <= defaultRank and value or 0 end
+    return self:IsGuildMasterName(source, connection) and value or 0
 end
 
-function iRC:GuildRankHasPermission(rankIndex, permission)
-    if type(rankIndex) ~= "number" or self.DefaultRankPermissions[permission] == nil then return false end
+function iRC:GuildRankHasPermission(rankIndex, permission, connection)
+    if self:IsSecretValue(rankIndex) or type(rankIndex) ~= "number" or rankIndex < 0
+        or self.DefaultRankPermissions[permission] == nil then return false end
     if rankIndex == 0 then return true end
-    local connection = self:GetConnection()
-    local guildMasterRank = math.max(0, math.min(9,
-        math.floor(tonumber(connection and connection.guildMasterRank) or 0)))
+    local guildMasterRank = self:GetGuildMasterRank(connection)
     if guildMasterRank > 0 and rankIndex <= guildMasterRank then return true end
-    return rankIndex <= self:GetGuildRankPermission(permission)
+    return rankIndex <= self:GetGuildRankPermission(permission, connection)
 end
 
 function iRC:HasAnyManagementPermission()
@@ -2327,23 +2363,13 @@ end
 
 function iRC:CanAutomaticallyEstablishGuildRules()
     local connection = self:GetConnection()
-    if not connection then return false end
-    if self:IsGuildMaster() then return true end
-    local ownEntry = connection.memberPermissions
-        and connection.memberPermissions[self:NormalizeName(self:GetPlayerName())]
-    if ownEntry and ownEntry.permissions then
-        for permission in pairs(ownEntry.permissions) do
-            if permission:sub(1, 5) ~= "notes" and self.DefaultRankPermissions[permission] ~= nil
-                and ownEntry.permissions[permission] == true then return true end
-        end
-    end
     local rankIndex = self:GetPlayerGuildRankIndex()
-    if rankIndex == nil then return false end
-    for permission, defaultRank in pairs(self.DefaultRankPermissions) do
-        local allowedRank = connection.rankPermissions and tonumber(connection.rankPermissions[permission])
-        if allowedRank == nil then allowedRank = defaultRank end
-        -- Private note access does not authorise creating or relaying guild rules.
-        if permission:sub(1, 5) ~= "notes" and allowedRank ~= nil and rankIndex <= allowedRank then return true end
+    if not connection or rankIndex == nil then return false end
+    if self:IsGuildMaster() then return true end
+    for permission in pairs(self.DefaultRankPermissions) do
+        if permission:sub(1, 5) ~= "notes"
+            and (self:GuildRankHasPermission(rankIndex, permission, connection)
+                or self:GetGuildMemberPermission(self:GetPlayerName(), permission, connection)) then return true end
     end
     return false
 end
@@ -2385,8 +2411,14 @@ function iRC:SetGuildRankPermission(permission, rankIndex)
     local connection = self:GetConnection()
     if not connection then return false end
     connection.rankPermissions = connection.rankPermissions or {}
+    -- Publishing one new selection must not revive older unverified values.
+    for key in pairs(self.DefaultRankPermissions) do
+        connection.rankPermissions[key] = self:GetGuildRankPermission(key, connection)
+    end
     rankIndex = math.max(0, math.min(9, math.floor(tonumber(rankIndex) or 0)))
     connection.rankPermissions[permission] = rankIndex
+    connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+    connection.rankPermissionAuthors[permission] = { source = self:GetPlayerName(), rank = rankIndex }
     connection.rankPermissionsTimestamp = math.max(time(), (tonumber(connection.rankPermissionsTimestamp) or 0) + 1)
     self:RecordManagementConnectionStatus("permissions", self:GetPlayerName(), connection.rankPermissionsTimestamp,
         self:GetPlayerName(), connection.rankPermissionsTimestamp, "rankPermissions")
@@ -2397,13 +2429,25 @@ end
 
 function iRC:IsNativeGuildMaster()
     if not self:IsInGuildConnection() then return false end
-    if self:IsTestGuildMaster() or self:IsTestAdminGuildMaster() then return true end
     return self:GetPlayerGuildRankIndex() == 0
 end
 
-function iRC:GetGuildMasterRank()
-    local connection = self:GetConnection()
-    return math.max(0, math.min(9, math.floor(tonumber(connection and connection.guildMasterRank) or 0)))
+function iRC:GetGuildMasterRank(connection)
+    connection = connection or self:GetConnection()
+    local rank = math.max(0, math.min(9, math.floor(tonumber(connection and
+        (connection.guildMasterRankConfirmedValue or connection.guildMasterRank)) or 0)))
+    if rank == 0 then return 0 end
+
+    -- The recorded author must still be the native guild master. Old cached
+    -- rank overrides cannot turn a non-GM into an iRC Guild Master.
+    local receipt = connection.managementConnectionStatus and connection.managementConnectionStatus.guildMasterRank
+    if type(receipt) ~= "table" or tonumber(receipt.createdAt) ~= tonumber(connection.guildMasterRankTimestamp)
+        or self:NormalizeName(receipt.createdBy) ~= self:NormalizeName(receipt.relayedBy) then return 0 end
+    local author = receipt.createdBy
+    if self:NormalizeName(author) ~= "" and self:NormalizeName(author) == self:NormalizeName(self:GetPlayerName()) then
+        return self:GetPlayerGuildRankIndex() == 0 and rank or 0
+    end
+    return self:GetGuildMemberRankIndex(author) == 0 and rank or 0
 end
 
 function iRC:SetGuildMasterRank(rankIndex)
@@ -2411,6 +2455,7 @@ function iRC:SetGuildMasterRank(rankIndex)
     local connection = self:GetConnection()
     if not connection then return false end
     connection.guildMasterRank = math.max(0, math.min(9, math.floor(tonumber(rankIndex) or 0)))
+    connection.guildMasterRankConfirmedValue = connection.guildMasterRank
     connection.guildMasterRankTimestamp = math.max(time(),
         (tonumber(connection.guildMasterRankTimestamp) or 0) + 1)
     self:RecordManagementConnectionStatus("permissions", self:GetPlayerName(), connection.guildMasterRankTimestamp,
@@ -2422,7 +2467,6 @@ end
 
 function iRC:IsGuildMaster()
     if not self:IsInGuildConnection() then return false end
-    if self:IsTestGuildMaster() or self:IsTestAdminGuildMaster() then return true end
     local rankIndex = self:GetPlayerGuildRankIndex()
     if rankIndex == 0 then return true end
     -- Avoid re-entering GetConnection while a newly discovered guild is being
@@ -2431,91 +2475,27 @@ function iRC:IsGuildMaster()
     self.checkingDelegatedGuildMaster = true
     local connection = self:GetConnection()
     self.checkingDelegatedGuildMaster = nil
-    local delegatedRank = connection and tonumber(connection.guildMasterRank) or 0
+    local delegatedRank = connection and self:GetGuildMasterRank(connection) or 0
     return rankIndex ~= nil and delegatedRank > 0 and rankIndex <= delegatedRank
 end
 
-function iRC:IsTestGuildMasterName(name)
-    if type(name) ~= "string" or name == "" then return false end
-
-    local configuredName = self.TestGuildMasterName
-    if type(configuredName) ~= "string" or configuredName == "" then return false end
-    if self:NormalizeName(name) == self:NormalizeName(configuredName) then return true end
-
-    if self:IsForeverClient() then return false end
-
-    -- The local player name can omit the realm. Only accept that short form when
-    -- it resolves to the exact configured realm, never just a matching name.
-    local testName, testRealm = configuredName:match("^(.+)%-(.+)$")
-    if not testName or name:find("-", 1, true) or string.lower(name) ~= string.lower(testName) then
-        return false
-    end
-
-    return GetRealmName and string.lower(GetRealmName()) == string.lower(testRealm) or false
-end
-
-function iRC:IsTestAdminName(name)
-    if type(name) ~= "string" or name == "" then return false end
-    local normalizedName = self:NormalizeName(name)
-    local configuredNames = self.TestAdminNames or {}
-    -- Retained as a test harness override; production uses TestAdminNames.
-    if type(self.TestAdminName) == "string" and self.TestAdminName ~= "" then
-        configuredNames = { self.TestAdminName }
-    end
-    for _, configuredName in ipairs(configuredNames) do
-        if type(configuredName) == "string" and configuredName ~= "" then
-            local normalizedConfiguredName = self:NormalizeName(configuredName)
-            if normalizedName == normalizedConfiguredName then return true end
-            if not self:IsForeverClient() then
-                local testName, testRealm = configuredName:match("^(.+)%-(.+)$")
-                if testName and not name:find("-", 1, true) and string.lower(name) == string.lower(testName)
-                    and GetRealmName and string.lower(GetRealmName()) == string.lower(testRealm) then return true end
-            end
-        end
-    end
-    return false
-end
-
-function iRC:IsTestGuildMaster()
-    return self:IsTestGuildMasterName(self:GetPlayerName())
-end
-
-function iRC:IsTestAdmin()
-    return self:IsTestAdminName(self:GetPlayerName())
-end
-
-function iRC:IsTestAdminGuildMaster()
-    return self:IsInGuildConnection() and self:IsTestAdmin()
-        and self:GetSettings().testGuildMasterOverride == true
-end
-
-function iRC:SuppressesPresenceWarnings()
-    return self:IsTestAdmin() and self:GetSettings().suppressPresenceWarnings == true
-end
-
-function iRC:SuppressesRuleSending()
-    return self:IsTestAdmin() and self:GetSettings().suppressRuleSending == true
-end
-
-function iRC:ActivateGuildForTesting()
-    if not self:IsTestAdmin() then return false end
-    self:GetSettings().testGuildMasterOverride = true
-    return self:SetGuildConnectionActive(true)
-end
-
-function iRC:IsGuildMasterName(name)
-    if self:IsTestGuildMasterName(name) or self:IsTestAdminName(name) then return true end
-    local rankIndex = self:GetGuildMemberRankIndex(name)
+function iRC:IsGuildMasterName(name, connection)
+    local key = self:NormalizeName(name)
+    if key == "" then return false end
+    local rankIndex = key == self:NormalizeName(self:GetPlayerName())
+        and self:GetPlayerGuildRankIndex() or self:GetGuildMemberRankIndex(name)
+    if rankIndex == nil then return false end
     if rankIndex == 0 then return true end
-    local delegatedRank = self:GetGuildMasterRank()
+    local delegatedRank = self:GetGuildMasterRank(connection)
     return rankIndex ~= nil and delegatedRank > 0 and rankIndex <= delegatedRank
 end
 
 function iRC:IsGuildMemberName(name)
-    if type(name) ~= "string" or not GetNumGuildMembers or not GetGuildRosterInfo then return false end
+    local wanted = self:NormalizeName(name)
+    if wanted == "" or not GetNumGuildMembers or not GetGuildRosterInfo then return false end
     for index = 1, GetNumGuildMembers(true) do
         local memberName = GetGuildRosterInfo(index)
-        if self:NormalizeName(memberName) == self:NormalizeName(name) then return true end
+        if self:NormalizeName(memberName) == wanted then return true end
     end
     return false
 end
@@ -3364,7 +3344,14 @@ iRC.Frame:SetScript("OnEvent", function(_, event, loadedName)
         local savedConnections = ensureAccountConnectionStore()
         if iRC.LayerRegistry then iRC.LayerRegistry:AttachStore(iRCDB) end
         for key, connection in pairs(savedConnections) do
-            if type(connection) == "table" then savedConnectionKeysAtLoad[key] = true end
+            if type(connection) == "table" then
+                savedConnectionKeysAtLoad[key] = true
+                if type(connection.members) == "table" then
+                    for _, profile in pairs(connection.members) do
+                        if type(profile) == "table" then profile.testGuildMasterOverride = nil end
+                    end
+                end
+            end
         end
         iRCCharDB = iRCCharDB or {}
         iRCCharDB.settings = nil
@@ -3373,7 +3360,14 @@ iRC.Frame:SetScript("OnEvent", function(_, event, loadedName)
         iRCCharDB.guildFoundGuilds = nil
         iRCCharDB.persistenceVersion = nil
         local settings = iRC:GetSettings()
-        if iRC:IsTestAdmin() then settings.testGuildMasterOverride = false end
+        -- Discard the retired developer-only settings from existing accounts.
+        settings.testGuildMasterOverride = nil
+        settings.suppressPresenceWarnings = nil
+        settings.suppressRuleSending = nil
+        settings.showTrafficMonitorForTesting = nil
+        settings.showFunctionProfilerForTesting = nil
+        settings.showOfficerSettingsForTesting = nil
+        iRCDB.adminFeedbackHistory = nil
     elseif event == "PLAYER_LOGIN" then
         iRC.StartupTrafficReadyAt = (GetTime and GetTime() or 0) + 3
         iRC:DebugMsg(iRC:Text("DEBUG_MODE"), 3)

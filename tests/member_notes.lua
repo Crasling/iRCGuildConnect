@@ -45,6 +45,10 @@ local function client(name, permissions)
     function addon:HasGuildPermission(permission) return roles[self.name][permission] == true end
     function addon:GuildMemberHasPermission(value, permission) return roles[value] and roles[value][permission] == true or false end
     function addon:GetGuildRankPermission(permission) return self.connection.rankPermissions[permission] or 1 end
+    function addon:GetGuildMemberPermission(name, permission)
+        local entry = self.connection.memberPermissions[self:NormalizeName(name)]
+        return entry and entry.permissions and entry.permissions[permission] == true or false
+    end
     function addon:IsRecentAddonPeer(value) return self.seen[value] ~= nil and clock - self.seen[value] < 30 end
     function addon:IsAddonWhisperTargetUnavailable(value) return not online[value] end
     function addon:GetGuildRosterSnapshot()

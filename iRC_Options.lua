@@ -875,7 +875,7 @@ local pageInfo = {
     { "iNeedIfYouNeed", "Loot roll companion." },
     { "iSealTwist", "Paladin swing timer and seal tracking." },
     { "Guild Found", "Guild Found rules and exceptions." },
-    { L.TEST_ADMIN_TAB, "Testing and administration tools." },
+    false, -- Retired page ID; preserve the remaining page indices.
     { "Guild Notifications", "Messages shared with your guild." },
     { "Guild Homepage", "Customize your guild's public profile." },
     { "Diagnostic Tools", "Session troubleshooting and performance reports." },
@@ -1045,22 +1045,22 @@ local iWRContainer, iWRContent = CreateTabContent()
 local iNIFContainer, iNIFContent = CreateTabContent()
 local iSTContainer, iSTContent = CreateTabContent()
 local guildFoundContainer, guildFoundContent = CreateTabContent()
-local adminContainer, adminContent = CreateTabContent()
 local guildNotificationsContainer, guildNotificationsContent = CreateTabContent()
 local guildHomepageContainer, guildHomepageContent = CreateTabContent()
 local diagnosticsContainer, diagnosticsContent, diagnosticsScroll = CreateTabContent()
 local guildPermissionsContainer, guildPermissionsContent = CreateTabContent()
-local tabContents = { generalContainer, connectionContainer, roleplayContainer, aboutContainer, iWRContainer, iNIFContainer, iSTContainer, guildFoundContainer, adminContainer, guildNotificationsContainer, guildHomepageContainer, diagnosticsContainer, guildPermissionsContainer }
+local tabContents = { generalContainer, connectionContainer, roleplayContainer, aboutContainer, iWRContainer, iNIFContainer, iSTContainer, guildFoundContainer, false, guildNotificationsContainer, guildHomepageContainer, diagnosticsContainer, guildPermissionsContainer }
 local selectedTab = 2
 local selectNavigationPage
 local refreshRelayOverview
 local function ShowTab(index)
+    if not tabContents[index] then return end
     if openSettingsDropdown then openSettingsDropdown:Hide() end
     selectedTab = index
     selectNavigationPage(index)
     pageHeader.title:SetText(pageInfo[index][1])
     pageHeader.subtitle:SetText(pageInfo[index][2])
-    for tabIndex, tab in ipairs(tabContents) do tab:SetShown(tabIndex == index) end
+    for tabIndex, tab in ipairs(tabContents) do if tab then tab:SetShown(tabIndex == index) end end
     if index == 2 and refreshRelayOverview and settingsFrame:IsShown() then refreshRelayOverview() end
 end
 
@@ -1068,9 +1068,6 @@ local groups = {
     { title = iRC.DisplayName, pages = { 1, 2, 3, 4, 12 } },
     { title = "Other Addons", pages = { 5, 6, 7 }, collapsed = true },
 }
-if iRC:IsTestAdmin() then
-    groups[#groups + 1] = { title = L.TEST_ADMIN_HEADER, pages = { 9 } }
-end
 selectNavigationPage = CreateSettingsNavigation(sidebar, groups, function(index)
     return pageInfo[index][1]
 end, ShowTab)
@@ -3134,7 +3131,7 @@ do
     guildPermissionsContent:SetHeight(math.max(math.abs(permissionPageY) + 8, 300))
 end
 
--- Notification and admin settings ------------------------------------------
+-- Notification settings ------------------------------------------
 
 local function LayoutGuildNotificationCards(showConflict)
     local notificationHeight = showConflict and notificationConflictHeight or notificationBaseHeight
@@ -3143,296 +3140,11 @@ local function LayoutGuildNotificationCards(showConflict)
     guildNotificationsContent:SetHeight(math.max(math.abs(contentBottom) + 8, 300))
 end
 
-local testGuildMasterCheck, suppressWarningsCheck, suppressRulesCheck, testAdminStatus, testGuildStatus, testActivateGuildButton
-if iRC:IsTestAdmin() then
-    y = -12
-    _, y = CreateSectionHeader(adminContent, L.TEST_ADMIN_TITLE, y)
-    _, y = CreateInfoText(adminContent, L.TEST_ADMIN_DESCRIPTION, y, "GameFontDisableSmall")
-    testAdminStatus, y = CreateInfoText(adminContent, "", y - 2, "GameFontHighlight")
-    testGuildStatus, y = CreateInfoText(adminContent, "", y, "GameFontHighlight")
-    testGuildMasterCheck, y = CreateSettingsCheckbox(adminContent, L.TEST_ADMIN_GUILD_MASTER, L.TEST_ADMIN_GUILD_MASTER_DESC, y - 4,
-        function() return iRC:IsTestAdminGuildMaster() end,
-        function(value)
-            iRC:GetSettings().testGuildMasterOverride = value and true or false
-            iRC:SendHello()
-            iRC:PollGuildPresence()
-            if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
-        end)
-    suppressWarningsCheck, y = CreateSettingsCheckbox(adminContent, L.TEST_ADMIN_SUPPRESS_WARNINGS, L.TEST_ADMIN_SUPPRESS_WARNINGS_DESC, y,
-        function() return iRC:SuppressesPresenceWarnings() end,
-        function(value) iRC:GetSettings().suppressPresenceWarnings = value and true or false end)
-    suppressRulesCheck, y = CreateSettingsCheckbox(adminContent, L.TEST_ADMIN_SUPPRESS_RULES, L.TEST_ADMIN_SUPPRESS_RULES_DESC, y,
-        function() return iRC:SuppressesRuleSending() end,
-        function(value) iRC:GetSettings().suppressRuleSending = value and true or false end)
-    _, y = CreateSubcategoryHeader(adminContent, L.TEST_ADMIN_ONLINE_HEADER, y - 5)
-    _, y = CreateInfoText(adminContent, L.TEST_ADMIN_ONLINE_DESC, y, "GameFontDisableSmall")
-    local adminOnlineStatus, adminOnlineRows = nil, {}
-    local showFeedbackHistory, RefreshAdminOnlineUsers = false, nil
-    local onlineRefreshButton
-    onlineRefreshButton, y = CreateSettingsButton(adminContent, L.TEST_ADMIN_ONLINE_REFRESH, 190, y - 3, function()
-        if not iRC.RaceGrid or not iRC.RaceGrid:RequestAdminOnlineUsers() then
-            iRC:Print(L.TEST_ADMIN_ONLINE_UNAVAILABLE)
-        end
-    end, L.TEST_ADMIN_ONLINE_DESC)
-    local feedbackHistoryButton = CreateSettingsButton(adminContent, L.TEST_ADMIN_FEEDBACK_HISTORY, 190, y + 34, function(self)
-        showFeedbackHistory = not showFeedbackHistory
-        self:SetText(showFeedbackHistory and L.TEST_ADMIN_FEEDBACK_ONLINE or L.TEST_ADMIN_FEEDBACK_HISTORY)
-        if RefreshAdminOnlineUsers then RefreshAdminOnlineUsers() end
-    end, L.TEST_ADMIN_FEEDBACK_DESC)
-    feedbackHistoryButton:ClearAllPoints()
-    feedbackHistoryButton:SetPoint("LEFT", onlineRefreshButton, "RIGHT", 10, 0)
-    adminOnlineStatus = adminContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    adminOnlineStatus:SetPoint("TOPLEFT", adminContent, "TOPLEFT", 25, y - 1)
-    adminOnlineStatus:SetPoint("RIGHT", adminContent, "RIGHT", -20, 0)
-    adminOnlineStatus:SetHeight(34)
-    adminOnlineStatus:SetJustifyH("LEFT")
-    adminOnlineStatus:SetJustifyV("TOP")
-    adminOnlineStatus:SetText(L.TEST_ADMIN_ONLINE_EMPTY)
-    y = y - 39
-
-    local onlineList = CreateFrame("Frame", nil, adminContent, "BackdropTemplate")
-    onlineList:SetPoint("TOPLEFT", adminContent, "TOPLEFT", 20, y)
-    onlineList:SetPoint("TOPRIGHT", adminContent, "TOPRIGHT", -15, y)
-    onlineList:SetHeight(185)
-    iRC:StylePanelSurface(onlineList, PALETTE.content)
-    local onlineHeader = CreateFrame("Frame", nil, onlineList)
-    onlineHeader:SetPoint("TOPLEFT", onlineList, "TOPLEFT", 5, -4)
-    onlineHeader:SetPoint("TOPRIGHT", onlineList, "TOPRIGHT", -24, -4)
-    onlineHeader:SetHeight(20)
-    local function CreateOnlineColumn(parent, text, point, width)
-        local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        label:SetPoint("LEFT", parent, "LEFT", point, 0)
-        label:SetWidth(width)
-        label:SetJustifyH("LEFT")
-        label:SetWordWrap(false)
-        label:SetText(text)
-        label:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-        return label
-    end
-    CreateOnlineColumn(onlineHeader, "Player", 5, 165)
-    local onlineVersionHeader = CreateOnlineColumn(onlineHeader, "Version", 175, 65)
-    local onlineGuildHeader = CreateOnlineColumn(onlineHeader, "Guild", 245, 125)
-    CreateOnlineColumn(onlineHeader, L.TEST_ADMIN_FEEDBACK_LAST, 375, 105)
-    local onlineScroll = CreateFrame("ScrollFrame", nil, onlineList, "UIPanelScrollFrameTemplate")
-    iRC:StyleScrollFrame(onlineScroll)
-    onlineScroll:SetPoint("TOPLEFT", onlineList, "TOPLEFT", 5, -25)
-    onlineScroll:SetPoint("BOTTOMRIGHT", onlineList, "BOTTOMRIGHT", -24, 5)
-    local onlineChild = CreateFrame("Frame", nil, onlineScroll)
-    onlineChild:SetSize(480, 1)
-    onlineScroll:SetScrollChild(onlineChild)
-    onlineList:EnableMouseWheel(true)
-    onlineList:SetScript("OnMouseWheel", function(_, delta)
-        local maximum = math.max(0, onlineChild:GetHeight() - onlineScroll:GetHeight())
-        onlineScroll:SetVerticalScroll(math.max(0, math.min(maximum, onlineScroll:GetVerticalScroll() - delta * 44)))
-    end)
-    y = y - 193
-
-    RefreshAdminOnlineUsers = function()
-        if not iRC.RaceGrid then return end
-        local rows, stats = iRC.RaceGrid:GetAdminOnlineUsers()
-        if showFeedbackHistory then
-            rows = iRC.AdminFeedback:GetHistory()
-            adminOnlineStatus:SetText(#rows > 0 and iRC:Text("TEST_ADMIN_FEEDBACK_STATS", #rows) or L.TEST_ADMIN_FEEDBACK_EMPTY)
-        elseif (stats.total or 0) == 0 then
-            adminOnlineStatus:SetText(L.TEST_ADMIN_ONLINE_EMPTY)
-        else
-            local coverage = stats.total > 0 and stats.known * 100 / stats.total or 0
-            local versions = {}
-            for version, count in pairs(stats.versions or {}) do
-                versions[#versions + 1] = { version = version, count = count }
-            end
-            table.sort(versions, function(a, b)
-                if a.count ~= b.count then return a.count > b.count end
-                return a.version < b.version
-            end)
-            local labels = {}
-            for index, entry in ipairs(versions) do
-                if index > 5 then break end
-                labels[#labels + 1] = entry.version .. " (" .. entry.count .. ")"
-            end
-            if #versions > 5 then labels[#labels + 1] = "+" .. (#versions - 5) .. " more" end
-            adminOnlineStatus:SetText(iRC:Text("TEST_ADMIN_ONLINE_STATS", stats.total, stats.known, coverage) .. "\n"
-                .. iRC:Text("TEST_ADMIN_ONLINE_VERSIONS", #labels > 0 and table.concat(labels, ", ") or L.TEST_ADMIN_ONLINE_UNKNOWN))
-        end
-        onlineVersionHeader:SetText(showFeedbackHistory and L.TEST_ADMIN_FEEDBACK_COUNT or "Version")
-        onlineGuildHeader:SetText(showFeedbackHistory and L.TEST_ADMIN_FEEDBACK_SENDER or "Guild")
-        for index, data in ipairs(rows) do
-            local row = adminOnlineRows[index]
-            if not row then
-                row = CreateFrame("Button", nil, onlineChild)
-                row:SetHeight(22)
-                row:RegisterForClicks("RightButtonUp")
-                row.bg = row:CreateTexture(nil, "BACKGROUND")
-                row.bg:SetAllPoints()
-                row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
-                row.highlight:SetAllPoints()
-                row.highlight:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.14)
-                row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                row.name:SetPoint("LEFT", row, "LEFT", 5, 0); row.name:SetWidth(165); row.name:SetJustifyH("LEFT")
-                row.version = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                row.version:SetPoint("LEFT", row, "LEFT", 175, 0); row.version:SetWidth(65); row.version:SetJustifyH("LEFT")
-                row.guild = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                row.guild:SetPoint("LEFT", row, "LEFT", 245, 0); row.guild:SetWidth(125); row.guild:SetJustifyH("LEFT")
-                row.feedback = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                row.feedback:SetPoint("LEFT", row, "LEFT", 375, 0); row.feedback:SetWidth(105); row.feedback:SetJustifyH("LEFT")
-                for _, text in ipairs({ row.name, row.version, row.guild, row.feedback }) do text:SetWordWrap(false) end
-                row:SetScript("OnClick", function(self, mouseButton)
-                    if mouseButton == "RightButton" and self.playerName then
-                        iRC:OpenWhisper(self.playerName, L.TEST_ADMIN_ONLINE_WHISPER_MESSAGE)
-                    end
-                end)
-                row:SetScript("OnEnter", function(self)
-                    if not self.playerName or not GameTooltip then return end
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(iRC:FormatPlayerName(self.playerName), 1, 0.82, 0)
-                    GameTooltip:AddLine(iRC:Text("TEST_ADMIN_ONLINE_WHISPER", iRC:FormatPlayerName(self.playerName)), 1, 1, 1)
-                    local entry = iRC.AdminFeedback:GetEntry(self.playerName)
-                    if entry then
-                        GameTooltip:AddLine(" ")
-                        GameTooltip:AddLine(iRC:Text("TEST_ADMIN_FEEDBACK_TOTAL", entry.count), 0.5, 1, 0.5)
-                        GameTooltip:AddLine(iRC:Text("TEST_ADMIN_FEEDBACK_FIRST", date("%Y-%m-%d %H:%M:%S", entry.sends[1].timestamp)), 1, 1, 1)
-                        GameTooltip:AddLine(L.TEST_ADMIN_FEEDBACK_RECENT, 1, 0.82, 0)
-                        for index = #entry.sends, math.max(1, #entry.sends - 4), -1 do
-                            local sent = entry.sends[index]
-                            GameTooltip:AddLine(date("%Y-%m-%d %H:%M:%S", sent.timestamp)
-                                .. " - " .. iRC:FormatPlayerName(sent.sender), 1, 1, 1)
-                        end
-                    else
-                        GameTooltip:AddLine(L.TEST_ADMIN_FEEDBACK_NEVER, 0.65, 0.65, 0.65)
-                    end
-                    GameTooltip:Show()
-                end)
-                row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-                adminOnlineRows[index] = row
-            end
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", onlineChild, "TOPLEFT", 0, -(index - 1) * 22)
-            row:SetPoint("TOPRIGHT", onlineChild, "TOPRIGHT", 0, -(index - 1) * 22)
-            row.bg:SetColorTexture(1, 1, 1, index % 2 == 0 and 0.035 or 0.075)
-            row.playerName = data.name
-            row.name:SetText(iRC:FormatPlayerName(data.name))
-            local feedback = iRC.AdminFeedback:GetEntry(data.name)
-            row.version:SetText(showFeedbackHistory and tostring(data.count) or data.version or L.TEST_ADMIN_ONLINE_UNKNOWN)
-            row.version:SetTextColor(data.version and 0.35 or 0.65, data.version and 1 or 0.65, data.version and 0.40 or 0.65)
-            local lastSend = feedback and feedback.sends[#feedback.sends]
-            row.guild:SetText(showFeedbackHistory and lastSend and iRC:FormatPlayerName(lastSend.sender)
-                or data.guildName and data.guildName ~= "" and data.guildName or "-")
-            row.feedback:SetText(feedback and date("%d %b %H:%M", feedback.lastSent) or L.TEST_ADMIN_FEEDBACK_NEVER)
-            row.feedback:SetTextColor(feedback and 0.5 or 0.65, feedback and 1 or 0.65, feedback and 0.5 or 0.65)
-            row:Show()
-        end
-        for index = #rows + 1, #adminOnlineRows do adminOnlineRows[index]:Hide() end
-        onlineChild:SetHeight(math.max(1, #rows * 22))
-        local maximum = math.max(0, onlineChild:GetHeight() - onlineScroll:GetHeight())
-        if onlineScroll:GetVerticalScroll() > maximum then onlineScroll:SetVerticalScroll(maximum) end
-    end
-    _, y = CreateSubcategoryHeader(adminContent, L.TEST_ADMIN_TRAFFIC_HEADER, y - 5)
-    local trafficStatus
-    _, y = CreateSettingsCheckbox(adminContent, L.TEST_ADMIN_TRAFFIC_OPTION, L.TEST_ADMIN_TRAFFIC_OPTION_DESC, y,
-        function() return iRC:GetSettings().showTrafficMonitorForTesting == true end,
-        function(value)
-            iRC:GetSettings().showTrafficMonitorForTesting = value and true or false
-            iRC:SetTrafficMonitorEnabled(value)
-        end)
-    trafficStatus, y = CreateInfoText(adminContent, L.TEST_ADMIN_TRAFFIC_DISABLED, y - 2, "GameFontHighlight")
-    iRC:SetTrafficMonitorEnabled(iRC:GetSettings().showTrafficMonitorForTesting == true)
-    _, y = CreateSubcategoryHeader(adminContent, L.TEST_ADMIN_TRAFFIC_TOP_HEADER, y - 5)
-    local trafficTop = adminContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    trafficTop:SetPoint("TOPLEFT", adminContent, "TOPLEFT", 25, y - 2)
-    trafficTop:SetSize(490, 94)
-    trafficTop:SetJustifyH("LEFT")
-    trafficTop:SetJustifyV("TOP")
-    trafficTop:SetText(L.TEST_ADMIN_TRAFFIC_EMPTY)
-    y = y - 100
-    _, y = CreateSubcategoryHeader(adminContent, L.TEST_ADMIN_CPU_HEADER, y - 5)
-    _, y = CreateSettingsCheckbox(adminContent, L.TEST_ADMIN_CPU_OPTION, L.TEST_ADMIN_CPU_OPTION_DESC, y,
-        function() return iRC:GetSettings().showFunctionProfilerForTesting == true end,
-        function(value)
-            iRC:GetSettings().showFunctionProfilerForTesting = value and true or false
-            iRC:SetFunctionProfilerEnabled(value)
-        end)
-    local cpuStatus = adminContent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    cpuStatus:SetPoint("TOPLEFT", adminContent, "TOPLEFT", 25, y - 2)
-    cpuStatus:SetSize(490, 98)
-    cpuStatus:SetJustifyH("LEFT")
-    cpuStatus:SetJustifyV("TOP")
-    cpuStatus:SetText(L.TEST_ADMIN_CPU_DISABLED)
-    y = y - 106
-    iRC:SetFunctionProfilerEnabled(iRC:GetSettings().showFunctionProfilerForTesting == true)
-    local trafficRefreshElapsed = 1
-    adminContainer:SetScript("OnUpdate", function(_, elapsed)
-        trafficRefreshElapsed = trafficRefreshElapsed + elapsed
-        if trafficRefreshElapsed < 1 then return end
-        trafficRefreshElapsed = 0
-        RefreshAdminOnlineUsers()
-        if iRC.TrafficMonitorEnabled then
-            local incoming, outgoing = iRC:GetTrafficBytesLastMinute()
-            trafficStatus:SetText(iRC:Text("TEST_ADMIN_TRAFFIC_BYTES", incoming, outgoing))
-            local rows, lines = iRC:GetTrafficHotspots(), {}
-            for index = 1, math.min(5, #rows) do
-                local row = rows[index]
-                lines[#lines + 1] = iRC:Text("TEST_ADMIN_TRAFFIC_ROW", row.label, row.bytes, row.incoming, row.outgoing)
-            end
-            trafficTop:SetText(#lines > 0 and table.concat(lines, "\n") or L.TEST_ADMIN_TRAFFIC_EMPTY)
-        else
-            trafficStatus:SetText(L.TEST_ADMIN_TRAFFIC_DISABLED)
-            trafficTop:SetText(L.TEST_ADMIN_TRAFFIC_DISABLED)
-        end
-        if iRC.FunctionProfilerEnabled then
-            local rows, lines = iRC:GetFunctionHotspots(), {}
-            for index = 1, math.min(5, #rows) do
-                local row = rows[index]
-                lines[#lines + 1] = iRC:Text("TEST_ADMIN_CPU_ROW", row.label, row.ms, row.calls)
-            end
-            cpuStatus:SetText(#lines > 0 and table.concat(lines, "\n") or L.TEST_ADMIN_CPU_EMPTY)
-        else
-            cpuStatus:SetText(type(debugprofilestop) == "function" and L.TEST_ADMIN_CPU_DISABLED or L.TEST_ADMIN_CPU_UNAVAILABLE)
-        end
-    end)
-    testActivateGuildButton, y = CreateSettingsButton(adminContent, L.TEST_ADMIN_ACTIVATE_GUILD, 190, y - 4, function()
-        iRC:ActivateGuildForTesting()
-    end, L.TEST_ADMIN_ACTIVATE_GUILD_DESC)
-    _, y = CreateSettingsButton(adminContent, L.TEST_ADMIN_CLEAR_REPORTS, 220, y, function()
-        local removed = iRC.RaceGrid and iRC.RaceGrid:ClearCachedReportsForTesting()
-        if removed then iRC:Print(iRC:Text("TEST_ADMIN_CLEAR_REPORTS_DONE", removed)) end
-    end, L.TEST_ADMIN_CLEAR_REPORTS_DESC)
-    _, y = CreateSubcategoryHeader(adminContent, L.TEST_ADMIN_ANNOUNCEMENTS, y - 6)
-    _, y = CreateInfoText(adminContent, L.TEST_ADMIN_ANNOUNCEMENTS_DESC, y, "GameFontDisableSmall")
-    _, y = CreateSettingsButton(adminContent, L.TEST_ADMIN_DEATH_MESSAGE, 190, y - 4, function()
-        if not iRC.GuildAnnouncements or not iRC.GuildAnnouncements:SendTest("death") then
-            iRC:Print(L.TEST_ADMIN_ANNOUNCEMENT_UNAVAILABLE)
-        end
-    end)
-    _, y = CreateSettingsButton(adminContent, L.TEST_ADMIN_LEVEL60_MESSAGE, 190, y, function()
-        if not iRC.GuildAnnouncements or not iRC.GuildAnnouncements:SendTest("level60") then
-            iRC:Print(L.TEST_ADMIN_ANNOUNCEMENT_UNAVAILABLE)
-        end
-    end)
-    adminContent:SetHeight(math.abs(y) + 20)
-end
-
-local function RefreshGeneralNotificationAndAdminOptions()
+local function RefreshGeneralNotificationOptions()
     if generalContent.identityMainDropdown then generalContent.identityMainDropdown:Refresh() end
     hideChatIconCheck:Refresh()
     hideAllChatIconsCheck:Refresh()
     refreshAboutBuildInfo()
-    if testGuildMasterCheck then
-        testGuildMasterCheck:Refresh()
-        suppressWarningsCheck:Refresh()
-        suppressRulesCheck:Refresh()
-        local testGuildMaster = iRC:IsTestAdminGuildMaster()
-        testAdminStatus:SetText((testGuildMaster and iRC.Colors.Green or iRC.Colors.Yellow)
-            .. iRC:Text(testGuildMaster and "TEST_ADMIN_STATUS_GUILD_MASTER" or "TEST_ADMIN_STATUS_MEMBER") .. iRC.Colors.Reset)
-        local testConnection = iRC:GetConnection()
-        if testConnection then
-            testGuildStatus:SetText((iRC:IsGuildConnectionActive() and iRC.Colors.Green or iRC.Colors.Yellow)
-                .. iRC:Text(iRC:IsGuildConnectionActive() and "TEST_ADMIN_STATUS_ACTIVE" or "TEST_ADMIN_STATUS_INACTIVE") .. iRC.Colors.Reset)
-            testActivateGuildButton:SetEnabled(true)
-        else
-            testGuildStatus:SetText(iRC.Colors.Gray .. L.TEST_ADMIN_NO_GUILD .. iRC.Colors.Reset)
-            testActivateGuildButton:SetEnabled(false)
-        end
-    end
     minimapCheck:Refresh()
     if layerPanelCheck then layerPanelCheck:Refresh() end
     if layerSwapHostCheck then layerSwapHostCheck:Refresh() end
@@ -3486,7 +3198,7 @@ local function Refresh()
         guildFoundAuditText.managementCard:SetHeight(auditHeight)
         guildFoundContent:SetHeight(math.max(math.abs(guildFoundAuditText.cardTop) + auditHeight + 20, 450))
     end
-    RefreshGeneralNotificationAndAdminOptions()
+    RefreshGeneralNotificationOptions()
     local connection = iRC:GetConnection()
     local guildActive = connection and iRC:IsGuildConnectionActive()
     local guildFoundRules = iRC:GetConnectionRules()

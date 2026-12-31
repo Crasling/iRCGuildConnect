@@ -54,25 +54,12 @@ UnitAffectingCombat = function() error("protected combat API") end
 assert(iRC:IsCombatTrafficBlocked(), "a failed combat query blocks protected traffic")
 issecretvalue = originalSecretChecker
 UnitAffectingCombat, InCombatLockdown = originalUnitAffectingCombat, originalInCombatLockdown
-local originalGameTocVersion = iRC.GameTocVersion
-iRC.GameTocVersion = 16001
-assert(iRC:IsTestAdminName("Crasling Mordaine"), "the configured full character name is a test admin")
-assert(iRC:IsTestAdminName("Crasling-Mordaine"), "Forever's transported full-name form is accepted")
-assert(iRC:IsTestAdminName("Crasling Veyrath"), "the second configured full character name is a test admin")
-assert(iRC:IsTestAdminName("Crasling-Veyrath"), "the second Forever transport name is accepted")
-assert(iRC:IsTestAdminName("Crasling Vaelanar"), "the third configured full character name is a test admin")
-assert(iRC:IsTestAdminName("Crasling-Vaelanar"), "the third Forever transport name is accepted")
-assert(iRC:IsTestAdminName("Crasling Moohorn"), "the fourth configured full character name is a test admin")
-assert(iRC:IsTestAdminName("Crasling-Moohorn"), "the fourth Forever transport name is accepted")
-assert(not iRC:IsTestAdminName("Someone Moohorn"), "the new last name does not grant another first name access")
-assert(not iRC:IsTestAdminName("Crasling Mawthorne"), "the previous full character name is not a test admin")
-assert(not iRC:IsTestAdminName("Crasling Soulseeker"), "another Crasling last name is not a test admin")
-assert(not iRC:IsTestAdminName("Someone Mordaine"), "another Mordaine first name is not a test admin")
-assert(not iRC:IsTestAdminName("Crasling *"), "wildcard syntax does not grant test-admin access")
-iRC.GameTocVersion = originalGameTocVersion
-iRC.TestAdminName = "Crasjin-Soulseeker"
-iRCDB, iRCCharDB = {}, {}
+assert(iRC.TestAdminNames == nil and iRC.IsTestAdminName == nil and iRC.IsTestAdminGuildMaster == nil,
+    "developer identity and rank overrides are removed")
+iRCDB, iRCCharDB = {settings = {testGuildMasterOverride = true, suppressPresenceWarnings = true, suppressRuleSending = true}}, {}
 iRC.Frame.OnEvent(nil, "ADDON_LOADED", "iRC")
+assert(iRC:GetSettings().testGuildMasterOverride == nil and iRC:GetSettings().suppressPresenceWarnings == nil
+    and iRC:GetSettings().suppressRuleSending == nil, "retired preferences are discarded on load")
 local db = iRC:GetConnection()
 db.active = true
 db.rulesBootstrap, db.rulesEstablished = nil, true
@@ -171,7 +158,7 @@ assert(not iRC:IsPresenceNotificationLeader(), "ordinary member cannot notify")
 local selfPermissionKey = iRC:NormalizeName(iRC:GetPlayerName())
 local permissionTestProfiles = db.members
 db.members = {}
-db.memberPermissions[selfPermissionKey] = { permissions = { presence = true } }
+db.memberPermissions[selfPermissionKey] = { permissions = { presence = true }, source = "Aleader-Soulseeker", permissionSender = "Aleader-Soulseeker" }
 assert(iRC:IsPresenceNotificationLeader(), "an explicit guild permission still allows a lower-rank notifier")
 local nativeGuildInfo = GetGuildInfo
 function GetGuildInfo() local guild, rank = nativeGuildInfo(); return guild, rank, nil end
@@ -182,19 +169,14 @@ db.members = permissionTestProfiles
 iRC:CheckPresenceMismatches()
 assert(debugMessages[#debugMessages] == iRC:Text("PRESENCE_NOTIFICATION_INELIGIBLE"), "do not claim another leader when local rank is ineligible")
 iRC:GetSettings().testGuildMasterOverride = true
-assert(iRC:IsTestAdminGuildMaster())
-iRC:GetSettings().suppressPresenceWarnings = true
-local debugBeforeSuppressedCheck = #debugMessages
-iRC:CheckPresenceMismatches()
-assert(#debugMessages == debugBeforeSuppressedCheck, "suppressed test clients stop presence checks without misleading debug output")
-iRC:GetSettings().suppressPresenceWarnings = false
-assert(not iRC:IsPresenceNotificationLeader(), "test GM cannot become the officer notification leader")
+assert(not iRC:IsGuildMaster() and iRC:GetPlayerGuildRankIndex() == 5,
+    "a stale local override cannot elevate an ordinary member")
 profile("Member", 0, true)
 assert(not iRC:IsPresenceNotificationLeader(), "a member cannot elect another fake officer")
 profile("Aleader")
 assert(not iRC:IsPresenceNotificationLeader(), "ordinary members never send officer notifications")
 iRC:CheckPresenceMismatches()
-assert(debugMessages[#debugMessages] == iRC:Text("PRESENCE_NOTIFICATION_INELIGIBLE"), "test GM remains ineligible for officer notifications")
+assert(debugMessages[#debugMessages] == iRC:Text("PRESENCE_NOTIFICATION_INELIGIBLE"), "a retired override cannot make a member eligible for officer notifications")
 now = now + 200
 profile("Aleader", 136)
 assert(not iRC:IsPresenceNotificationLeader()) -- Expired iRC profile cannot qualify.
@@ -208,25 +190,154 @@ assert(not iRC:IsPresenceNotificationLeader()) -- Offline GM cannot qualify even
 roster[2].online = true
 db.members.aleader = nil
 
--- Actual HELLO serialization/deserialization conveys enabled AND disabled
--- test admin state, so peers use the same effective role as the test client.
+-- Keep the old wire slot reserved and ignore a legacy sender trying to set it.
 iRC:SendHello()
 local packet = messages[#messages]
+local fields = {}
+for value in (packet[2] .. "\t"):gmatch("(.-)\t") do fields[#fields + 1] = value end
+assert(fields[21] == "0", "the former override wire field always sends zero")
 db.members.crasjin = nil
 connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", packet[1], packet[2], "GUILD", "Crasjin-Soulseeker")
 assert(db.members.crasjin == nil, "self-sent guild packets are ignored")
 player = "Zofficer"
-connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", packet[1], packet[2], "GUILD", "Crasjin-Soulseeker")
-assert(db.members.crasjin.testGuildMasterOverride == true)
-expectLeader("Zofficer") -- Test GM data never displaces a real officer.
-player = "Crasjin"
-iRC:GetSettings().testGuildMasterOverride = false
-iRC:SendHello()
-packet = messages[#messages]
-db.members.crasjin = nil
-player = "Zofficer"
-connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", packet[1], packet[2], "GUILD", "Crasjin-Soulseeker")
-assert(db.members.crasjin.testGuildMasterOverride == false)
+fields[3] = "0.8.3"
+fields[21] = "1"
+connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", packet[1], table.concat(fields, "\t"), "GUILD", "Crasjin-Soulseeker")
+assert(db.members.crasjin and db.members.crasjin.testGuildMasterOverride == nil,
+    "a legacy override sent over HELLO is ignored")
+assert(not iRC:IsGuildMasterName("Crasjin-Soulseeker"), "legacy profiles cannot elevate a guild member")
+-- Released packets can arrive directly or through another client. Checksums
+-- are valid in every case below, so rejection must come from roster authority.
+do
+    local oldAdmin, officer, master = "Crasjin-Soulseeker", "Aofficer-Soulseeker", "Aleader-Soulseeker"
+    local oldProbe = "ADMIN_PRESENCE_REQUEST\t6\tab12\tCrasjin-Soulseeker"
+    assert(not iRC:AcceptIncomingAddonTraffic("iRCAdminV1", oldProbe, "CHANNEL", oldAdmin, "race-admin"),
+        "the retired admin protocol is rejected at the traffic boundary")
+    assert(not iRC:AcceptIncomingAddonTraffic(iRC.Prefix, oldProbe, "WHISPER", oldAdmin, "connection"),
+        "moving the old admin packet to the ordinary connection prefix cannot bypass the filter")
+    assert(not iRC:AcceptIncomingAddonTraffic("iRCGFRoster", "O:Member,1,1,1800000001", "WHISPER", officer, "race-locked"),
+        "anonymous verification overrides are rejected before reaching the handler")
+    local stamp = now + 1
+    local function checksum(...)
+        local value = table.concat({ ... }, "\t")
+        local first, second = 1, 0
+        for index = 1, #value do
+            first = (first + value:byte(index)) % 65521
+            second = (second + first) % 65521
+        end
+        return string.format("%04x%04x", second, first)
+    end
+    local function receive(sender, ...)
+        connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", iRC.Prefix, table.concat({ ... }, "\t"), "WHISPER", sender)
+    end
+
+    local previousActivation, previousSource = db.activationTimestamp, db.activationSource
+    db.active, db.activationTimestamp, db.activationSource = false, 0, ""
+    receive(officer, "GUILD_ACTIVATION", "10", "1", stamp, officer)
+    assert(db.active and db.activationSource == officer, "a real officer can still establish a new guild connection")
+    db.active, db.activationTimestamp, db.activationSource = false, previousActivation, previousSource
+    receive(oldAdmin, "GUILD_ACTIVATION", "10", "1", stamp, oldAdmin)
+    receive(officer, "GUILD_ACTIVATION", "10", "1", stamp, oldAdmin)
+    assert(not db.active and db.activationTimestamp == previousActivation,
+        "an ordinary legacy admin cannot activate a guild directly or through an officer")
+    receive(officer, "GUILD_ACTIVATION", "10", "1", stamp + 1, officer)
+    assert(not db.active, "delegated officer cannot reactivate an established inactive guild")
+    receive(oldAdmin, "GUILD_ACTIVATION", "10", "1", stamp + 1, master)
+    assert(not db.active, "the relay cannot impersonate the native GM using the source field")
+    receive(officer, "GUILD_ACTIVATION", "10", "1", stamp, master)
+    assert(not db.active, "an officer without GM authority cannot claim a GM activation")
+    receive(master, "GUILD_ACTIVATION", "10", "1", stamp, master)
+    assert(db.active and db.activationSource == master and db.activationTimestamp == stamp,
+        "the actual guild master may still establish guild activation")
+    receive(oldAdmin, "GUILD_ACTIVATION", "10", "0", stamp + 1, oldAdmin)
+    assert(db.active, "the legacy admin cannot deactivate the guild")
+    db.activationTimestamp, db.activationSource = previousActivation, previousSource
+
+    receive(oldAdmin, "GUILD_MASTER_RANK", "10", "9", stamp, checksum("9", stamp))
+    assert(iRC:GetGuildMasterRank() == 0, "legacy admin cannot promote guild ranks to GM")
+    local wire = "9,9,9,9,9,9"
+    receive(oldAdmin, "RANK_PERMISSIONS", "10", wire, stamp, checksum(wire, stamp))
+    assert(db.rankPermissions.verification == iRC.DefaultRankPermissions.verification,
+        "legacy admin cannot grant rank permissions")
+    local target = "Crasjin-Soulseeker"
+    local mask = 2047
+    receive(oldAdmin, "MEMBER_PERMISSIONS", "10", target, mask, stamp, oldAdmin, checksum(target, mask, stamp, oldAdmin))
+    receive(master, "MEMBER_PERMISSIONS", "10", target, mask, stamp, oldAdmin, checksum(target, mask, stamp, oldAdmin))
+    assert(not db.memberPermissions.crasjin, "direct and relayed legacy admin grants are rejected")
+    receive(master, "MEMBER_PERMISSIONS", "10", target, mask, stamp, master, checksum(target, mask, stamp, master))
+    assert(iRC:GuildMemberHasPermission(target, "verification"),
+        "a member permission genuinely granted by the current guild master is accepted")
+    db.memberPermissions.crasjin = nil
+
+    local previousNotificationTime, previousNotificationSource = db.guildNotifications.timestamp, db.guildNotifications.source
+    local previousWelcome = db.guildNotifications.welcomeNewMembers
+    local previousOfficerWarnings = db.guildNotifications.enableOfficerWarnings
+    local previousWhisperWarnings, previousGuildWarnings = db.guildNotifications.enableWhisperWarnings, db.guildNotifications.enableGuildWarnings
+    local welcome = previousWelcome and "0" or "1"
+    receive(oldAdmin, "GUILD_SETTINGS", "2", welcome, stamp, oldAdmin, checksum(welcome, stamp, oldAdmin, 0), 0)
+    receive(officer, "GUILD_SETTINGS", "2", welcome, stamp, oldAdmin, checksum(welcome, stamp, oldAdmin, 0), 0)
+    assert(db.guildNotifications.welcomeNewMembers == previousWelcome
+        and db.guildNotifications.timestamp == previousNotificationTime,
+        "old admin cannot change notification settings through an authorized officer")
+    receive(officer, "GUILD_SETTINGS", "2", welcome, stamp, officer, checksum(welcome, stamp, officer, 0), 0)
+    assert(db.guildNotifications.welcomeNewMembers == (welcome == "1")
+        and db.guildNotifications.timestamp == stamp, "real delegated officer can still change notification settings")
+    db.guildNotifications.timestamp, db.guildNotifications.source = previousNotificationTime, previousNotificationSource
+    db.guildNotifications.welcomeNewMembers = previousWelcome
+    db.guildNotifications.enableOfficerWarnings = previousOfficerWarnings
+    db.guildNotifications.enableWhisperWarnings, db.guildNotifications.enableGuildWarnings = previousWhisperWarnings, previousGuildWarnings
+
+    local previousExceptionTime = db.guildFoundTradeExceptionSettings.timestamp
+    local itemMasks = "0,0,0,0,0"
+    receive(officer, "GF_TRADE_EXCEPTIONS", "10", 255, stamp, oldAdmin,
+        checksum(255, itemMasks, stamp, oldAdmin), itemMasks)
+    assert(db.guildFoundTradeExceptionSettings.timestamp == previousExceptionTime,
+        "an officer cannot relay trade exceptions authored by a legacy admin")
+
+    -- Produce a genuine rules packet using the old client's elevated view,
+    -- then restore the new receiver and send that packet over both paths.
+    local previousHex, previousRuleSource = db.rulesTimestampHex, db.rulesTimestampSource
+    local previousRule = db.rules.guildMapEnabled
+    local previousVersion = iRC.Version
+    local nativeGM, nativeBroadcaster = iRC.IsGuildMaster, iRC.IsRulesetBroadcaster
+    player, iRC.Version = "Crasjin", "0.8.3"
+    iRC.IsGuildMaster, iRC.IsRulesetBroadcaster = function() return true end, function() return true end
+    db.rulesTimestampHex, db.rulesTimestampSource = string.format("%x", stamp), oldAdmin
+    db.rules.guildMapEnabled = not previousRule
+    local beforeLegacyRules = #messages
+    iRC:SendConnectionRules(nil, true)
+    assert(#messages > beforeLegacyRules, "the simulated older client sent its rules")
+    local legacyRulesPacket
+    for index = beforeLegacyRules + 1, #messages do
+        if messages[index][2]:match("^RULES\t10\t") then legacyRulesPacket = messages[index][2]; break end
+    end
+    assert(legacyRulesPacket, "the older client produced a rules packet")
+    db.rulesTimestampSource = master
+    local beforeForgedRules = #messages
+    iRC:SendConnectionRules(nil, true)
+    local forgedRulesPacket
+    for index = beforeForgedRules + 1, #messages do
+        if messages[index][2]:match("^RULES\t10\t") then forgedRulesPacket = messages[index][2]; break end
+    end
+    assert(forgedRulesPacket, "the simulated legacy admin can claim a genuine GM in a valid packet")
+    player, iRC.Version = "Zofficer", previousVersion
+    iRC.IsGuildMaster, iRC.IsRulesetBroadcaster = nativeGM, nativeBroadcaster
+    db.rulesTimestampHex, db.rulesTimestampSource = previousHex, previousRuleSource
+    db.rules.guildMapEnabled = previousRule
+    connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", iRC.Prefix, legacyRulesPacket, "WHISPER", oldAdmin)
+    connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", iRC.Prefix, legacyRulesPacket, "WHISPER", officer)
+    assert(db.rules.guildMapEnabled == previousRule and db.rulesTimestampHex == previousHex,
+        "a valid legacy rules packet is denied even when forwarded by a real officer")
+    connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", iRC.Prefix, forgedRulesPacket, "WHISPER", oldAdmin)
+    connectionFrame.OnEvent(nil, "CHAT_MSG_ADDON", iRC.Prefix, forgedRulesPacket, "WHISPER", officer)
+    assert(db.rules.guildMapEnabled == previousRule and db.rulesTimestampHex == previousHex,
+        "a claimed GM name cannot grant rule editing to an ordinary member or officer")
+
+    db.memberPermissions.departed = { permissions = { identity = true } }
+    assert(not iRC:GuildMemberHasPermission("Departed-Soulseeker", "identity"),
+        "cached grants cannot authorize a sender absent from the live roster")
+    db.memberPermissions.departed = nil
+end
 expectLeader("Zofficer")
 profile("Jujukhan")
 expectLeader("Zofficer") -- An ordinary member cannot gain authority by name.
@@ -306,7 +417,7 @@ assert(recreated and not recreated.profile and recreated.verification.state == "
 assert(db.members.member == nil and db.guildFoundRoster.member == nil, "all name-keyed identity caches are cleared after a GUID change")
 assert(db.newMemberChecks["guid:Player-1-Member"], "a recreated character receives a new GUID-scoped confirmation check")
 print("Race Overview population tests passed: iRC verification, offline/unknown race, duplicate rows, departed members and identity reset protection.")
-print("Presence leader tests passed: iRC-only officers, test overrides, fresh/session/offline checks, deterministic election and profile wire round trip.")
+print("Presence leader tests passed: iRC-only officers, retired override rejection, fresh/session/offline checks, deterministic election and profile wire round trip.")
 
 -- Large-guild regression: one roster read per member, constant connection
 -- lookups, and explicit invalidation when incoming member data changes.
@@ -316,7 +427,7 @@ iRC:InvalidateGuildRosterSnapshot()
 for index = 1, 1000 do
     local name = index == 1 and "Crasjin" or string.format("Member%04d", index)
     local key = iRC:NormalizeName(name)
-    roster[index] = { name = name, rank = 5, online = index % 2 == 0 or index == 1 }
+    roster[index] = { name = name, rank = index == 1000 and 0 or 5, online = index % 2 == 0 or index == 1 }
     if index % 3 == 0 then db.members[key] = { name = name, race = "Troll", lastSeen = now } end
     if index % 7 == 0 then db.guildFoundRoster[key] = { source = "RaceLocked", lastSeen = now, verified = true, clean = true } end
 end
@@ -424,7 +535,7 @@ date = os.date
 view.tab, view.tabs, view.filters, view.filterButtons = "Verification", {}, {}, {}
 view.verificationSearch, view.verificationSuggestions = widget(), widget()
 view.memberReport, view.memberMenu = widget(), widget()
-db.memberPermissions = { [iRC:NormalizeName(iRC:GetPlayerName())] = { permissions = { verification = true } } }
+db.memberPermissions = { [iRC:NormalizeName(iRC:GetPlayerName())] = { permissions = { verification = true }, source = "Member1000-Soulseeker", permissionSender = "Member1000-Soulseeker" } }
 view.status, view.title, view.subtitle = widget(), widget(), widget()
 view.headers, view.summaryCards = {}, {}
 for index = 1, 6 do view.headers[index] = widget(); view.headers[index].text = widget() end
@@ -512,3 +623,10 @@ assert(#callbacks == 4, "a visible sidebar shares one queued refresh even off th
 callbacks[4]()
 assert(sidebarUpdates == 1 and refreshes == 2, "only the alert updates while the verification page is closed")
 print("Dashboard performance tests passed: bounded row pool, scrolling, timer isolation and redraw coalescing.")
+
+
+-- The temporary visual rank cache must never participate in authorization.
+iRC:RecordConfirmedGuildRankChange("Member0002-Soulseeker", 0)
+iRC:GetGuildRosterSnapshot()
+assert(iRC:GetGuildMemberRankIndex("Member0002-Soulseeker") == 5
+    and not iRC:IsGuildMasterName("Member0002-Soulseeker"), "a visual rank change cannot create a fake guild master")

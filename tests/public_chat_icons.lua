@@ -18,7 +18,6 @@ local function fixture()
     end
     function addon:IsForeverClient() return true end
     function addon:IsOfficialHardcoreRealm() return false end
-    function addon:IsTestAdminName() return false end
     function addon:GetPlayerName() return "Local Player" end
     function addon:NormalizeName(name) return tostring(name or ""):lower():gsub("%-", " ") end
     function addon:IsRecentAddonPeer(name)
@@ -67,9 +66,9 @@ test:confirm("Visitor Name")
 test.icons:GetPublicChatIcon("Visitor Name")
 test:advance(0.2)
 assert(#test.sent == 1 and test.sent[1].distribution == "WHISPER", "a recently confirmed iRC peer receives one paced icon request")
-test.icons:ReceiveIconWire("ICON_STATUS\t1\tnone", "WHISPER", "Visitor Name")
+test.icons:ReceiveIconWire("ICON_STATUS\t1\tcreator", "WHISPER", "Visitor Name")
 for _ = 1, 50 do
-    assert(test.icons:GetPublicChatIcon("Visitor Name") == nil, "no badge remains a valid negative answer")
+    assert(test.icons:GetPublicChatIcon("Visitor Name") == nil, "the retired creator badge is cached as a negative answer")
     test:advance(0.1)
 end
 test:advance(31)

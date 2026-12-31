@@ -53,7 +53,7 @@ local env = setmetatable({ iRC = iRC, L = iRC.L, time = function() return now en
     CreateFrame = function(_, _, parent) return widget(parent) end,
 }, { __index = _G })
 
-assert(load(slice("iRC_Core.lua", "local function latestManagementRelay", "function iRC:IsGuildAdmin"), "relay storage", "t", env))()
+assert(load(slice("iRC_Core.lua", "local function latestManagementRelay", "function iRC:GetPlayerGuildRankIndex"), "relay storage", "t", env))()
 local metadata = slice("iRC_Options.lua", "local function FormatRulesetTime", "settingsFrame = CreateFrame")
 local ui = slice("iRC_Options.lua", "local forceSyncButton = CreateSettingsButton", "local homepageDescriptionUI")
 assert(load(metadata .. ui, "relay page", "t", env))()

@@ -84,9 +84,25 @@ assert(member.discrepancyHistory[1].moneyBefore == 100 and member.discrepancyHis
 
 sync:ReceiveRoster("R:Member,1,1,1800000001,Officer-Realm", "Member-Realm")
 assert(member.gmTimestamp == nil, "non-broadcaster cannot forge an authorized officer relay")
+sync:ReceiveRoster("G:Member,1,1,1800000001", "Member-Realm")
+sync:ReceiveRoster("O:Member,1,1,1800000001", "Officer-Realm")
+sync:ReceiveRoster("R:Member,1,1,1800000001,Member-Realm", "Officer-Realm")
+assert(member.gmTimestamp == nil,
+    "legacy direct admin decisions and unattributed or unauthorized-author relays are rejected")
+member.gmVerified, member.gmClean, member.gmTimestamp, member.overrideSource = true, true, now + 1, "Member-Realm"
+assert(sync:GetStatus("Member").clean == false and not sync:GetStatus("Member").gmTimestamp,
+    "a cached decision issued by an unauthorized legacy admin cannot clear observed evidence")
+member.overrideSource = "iRC relay"
+assert(sync:GetStatus("Member").clean == false, "an old anonymous cached verification decision cannot grant eligibility")
+db.guildFoundMailHistory = db.guildFoundMailHistory or {}
+db.guildFoundMailHistory.member = { since = now - 60, through = now + 60 }
+assert(not sync:HasMailEligibilityAt("Member", now + 1, now + 30),
+    "mail history cannot preserve eligibility caused by an unauthorized old decision")
 sync:ReceiveRoster("R:Member,1,1,1800000001,Officer-Realm", "Relay-Realm")
-assert(member.gmVerified == true and member.gmClean == true and member.gmTimestamp == 1800000001,
-    "elected broadcaster can relay an authorized officer decision")
+assert(sync:GetStatus("Member").clean == false, "elected ordinary relay cannot grant verification using a claimed officer source")
+sync:ReceiveRoster("R:Member,1,1,1800000001,Officer-Realm", "Officer-Realm")
+assert(sync:GetStatus("Member").clean == true and member.gmTimestamp == 1800000001,
+    "an authorized officer can relay a genuine verification decision")
 
 localCanVerify, sent = true, {}
 sync:ReceiveRoster("S:Member,1,0,1800000000,-,-,0", "Member-Realm")
@@ -94,7 +110,7 @@ for _, packet in ipairs(sent) do
     assert(packet.payload:sub(1, 2) ~= "A:", "reviewed evidence must not trigger another discrepancy acknowledgement")
 end
 iRCCharDB = { guildFoundHistory = { moneyDiscrepancyAt = now - 10 } }
-db.guildFoundRoster.self = { name = "Self", gmVerified = true, gmClean = true, gmTimestamp = now - 5 }
+db.guildFoundRoster.self = { name = "Self", gmVerified = true, gmClean = true, gmTimestamp = now - 5, overrideSource = "Officer-Realm" }
 sync:ReceiveRoster("A:" .. (now - 10), "Officer-Realm")
 assert(#printed == 0 and sync:GetStatus(player).clean == true,
     "a delayed acknowledgement cannot announce Unclean when a newer Clean decision applies")

@@ -449,9 +449,9 @@ function Notes:SendGrants(memberName, target)
         if not memberName or iRC:NormalizeName(entry.name) == iRC:NormalizeName(memberName) then
             local mask = 0
             for index, permission in ipairs(self.Permissions) do
-                if entry.permissions[permission] then mask = mask + 2 ^ (index - 1) end
+                if iRC:GetGuildMemberPermission(entry.name, permission, connection) then mask = mask + 2 ^ (index - 1) end
             end
-            send("NOTES_GRANTS", target, hex(entry.name), tostring(entry.timestamp), tostring(mask))
+            send("NOTES_GRANTS", target, hex(entry.name), tostring(math.max(tonumber(entry.timestamp) or 0, tonumber(entry.notePermissionsTimestamp) or 0)), tostring(mask))
         end
     end
 end
@@ -544,13 +544,19 @@ local function receivePermissions(parts, sender)
         if not integer(timestamp, 1, time() + 300) or timestamp < (connection.notePermissionsTimestamp or 0)
             or #values ~= 3 then return end
         for _, value in ipairs(values) do if not integer(tonumber(value), 0, 9) then return end end
+        connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
         local unchanged = timestamp == connection.notePermissionsTimestamp
         for index, permission in ipairs(Notes.Permissions) do
-            if not connection.rankPermissions or connection.rankPermissions[permission] ~= tonumber(values[index]) then unchanged = false end
+            local proof = connection.rankPermissionAuthors[permission]
+            if not connection.rankPermissions or connection.rankPermissions[permission] ~= tonumber(values[index])
+                or type(proof) ~= "table" or proof.source ~= sender or proof.rank ~= tonumber(values[index]) then unchanged = false end
         end
         if unchanged then return end
         connection.rankPermissions = connection.rankPermissions or {}
-        for index, permission in ipairs(Notes.Permissions) do connection.rankPermissions[permission] = tonumber(values[index]) end
+        for index, permission in ipairs(Notes.Permissions) do
+            connection.rankPermissions[permission] = tonumber(values[index])
+            connection.rankPermissionAuthors[permission] = { source = sender, rank = tonumber(values[index]) }
+        end
         connection.notePermissionsTimestamp = timestamp
         receivedVersion = timestamp
     else
@@ -561,13 +567,20 @@ local function receivePermissions(parts, sender)
         connection.memberPermissions = connection.memberPermissions or {}
         local entry = connection.memberPermissions[key] or { name = name, permissions = {}, timestamp = 0 }
         if timestamp < (entry.notePermissionsTimestamp or 0) then return end
-        local unchanged = timestamp == entry.notePermissionsTimestamp
+        local unchanged = timestamp == entry.notePermissionsTimestamp and entry.notePermissionsSource == sender
+            and type(entry.notePermissionProof) == "table"
         for index, permission in ipairs(Notes.Permissions) do
-            if (entry.permissions[permission] == true) ~= (math.floor(mask / 2 ^ (index - 1)) % 2 == 1) then unchanged = false end
+            local enabled = math.floor(mask / 2 ^ (index - 1)) % 2 == 1
+            if (entry.permissions[permission] == true) ~= enabled
+                or not entry.notePermissionProof or (entry.notePermissionProof[permission] == true) ~= enabled then unchanged = false end
         end
         if unchanged then return end
-        for index, permission in ipairs(Notes.Permissions) do entry.permissions[permission] = math.floor(mask / 2 ^ (index - 1)) % 2 == 1 or nil end
-        entry.notePermissionsTimestamp = timestamp
+        entry.notePermissionProof = {}
+        for index, permission in ipairs(Notes.Permissions) do
+            local enabled = math.floor(mask / 2 ^ (index - 1)) % 2 == 1
+            entry.permissions[permission], entry.notePermissionProof[permission] = enabled or nil, enabled or nil
+        end
+        entry.notePermissionsTimestamp, entry.notePermissionsSource = timestamp, sender
         connection.memberPermissions[key] = entry
         receivedVersion = timestamp
     end

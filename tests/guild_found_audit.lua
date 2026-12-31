@@ -3,6 +3,7 @@ local now, player = 1800000000, "Recorder Test"
 local sent, frames = {}, {}
 local roster = {
     { name = "Recorder Test", rank = 5 },
+    { name = "Guild Master", rank = 0 },
     { name = "Review Officer", rank = 2 },
     { name = "Ordinary Member", rank = 5 },
 }
@@ -45,6 +46,7 @@ local db = assert(iRC:GetConnection())
 db.active, db.rulesBootstrap = true, false
 db.rules.selfFoundOnly, db.rules.guildFoundOnly, db.rules.level60GuildFound = false, false, true
 db.rankPermissions.incidents = 2
+db.rankPermissionAuthors.incidents = { source = "Guild Master", rank = 2 }
 function iRC:GetSelfFoundState() return false end
 function iRC:DebugMsg() end
 

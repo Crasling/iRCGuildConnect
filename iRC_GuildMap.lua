@@ -221,7 +221,7 @@ local function safeUnitGuid(unit)
     return guid
 end
 
-local function zoneMapIdForUnit(unit)
+local function zoneMapIdForUnit(unit, requireZone)
     if not C_Map or type(C_Map.GetBestMapForUnit) ~= "function" then return nil end
     if type(unit) ~= "string" or unit == "" then return nil end
     local ok, mapId = pcall(C_Map.GetBestMapForUnit, unit)
@@ -230,7 +230,8 @@ local function zoneMapIdForUnit(unit)
     if type(C_Map.GetMapInfo) == "function" then
         for _ = 1, 6 do
             local found, info = pcall(C_Map.GetMapInfo, mapId)
-            if not found or type(info) ~= "table" or iRC:IsSecretValue(info.mapType)
+            if not found or iRC:IsSecretValue(info) or type(info) ~= "table"
+                or (canaccesstable and not canaccesstable(info)) or iRC:IsSecretValue(info.mapType)
                 or type(info.mapType) ~= "number" then break end
             if info.mapType == zoneMapType then return mapId end
             local parentMapId = info.parentMapID
@@ -238,12 +239,13 @@ local function zoneMapIdForUnit(unit)
                 or type(parentMapId) ~= "number" or parentMapId <= 0 then break end
             mapId = parentMapId
         end
+        if requireZone then return nil end
     end
     return mapId
 end
 
 local function currentPlayerMapId()
-    return zoneMapIdForUnit("player")
+    return zoneMapIdForUnit("player", foreverReader and foreverReader:UsesSessionRecognition())
 end
 
 local function layerComparisonMapId()
@@ -584,7 +586,18 @@ local function saveLayerPanelPosition()
 end
 
 local function localLayerPresentation(mapID)
-    local phase, _, changedUntil = foreverReader:GetStatus(mapID, GetTime())
+    local phase, number, changedUntil = foreverReader:GetStatus(mapID, GetTime())
+    if foreverReader:UsesSessionRecognition() and number then
+        local reading = foreverReader:GetReading(mapID)
+        local label = phase == "returned" and "LAYER_LOCAL_RETURNED"
+            or phase == "new" and "LAYER_LOCAL_NEW_VISIT"
+            or reading and reading.provisional and not reading.peerConfirmed and "LAYER_LOCAL_PROVISIONAL"
+            or "LAYER_LOCAL_LABEL"
+        return iRC:Text(label, number), phase, changedUntil
+    end
+    if foreverReader:UsesSessionRecognition() then
+        return iRC:Text(phase == "transfer" and "LAYER_LOCAL_CHANGED" or "LAYER_LOCAL_UNVERIFIED"), phase, changedUntil
+    end
     local label = phase == "current" and "LAYER_LOCAL_CURRENT"
         or phase == "new" and "LAYER_LOCAL_CHANGED" or "LAYER_LOCAL_DETECTING"
     return iRC:Text(label), phase, changedUntil
@@ -724,7 +737,9 @@ local function initializeLayerPanel()
             local mapID = currentPlayerMapId()
             local label, phase = localLayerPresentation(mapID)
             tooltip:SetText(label)
-            if phase == "waiting" then
+            if phase == "unverified" then
+                tooltip:AddLine(iRC:Text("LAYER_LOCAL_UNVERIFIED_DESC"), 0.78, 0.78, 0.78, true)
+            elseif phase == "waiting" then
                 tooltip:AddLine(iRC:Text("LAYER_LOCAL_WAITING_DESC"), 0.78, 0.78, 0.78, true)
             elseif phase == "transfer" then
                 tooltip:AddLine(iRC:Text("LAYER_LOCAL_TRANSFER_DESC"), 0.78, 0.78, 0.78, true)
@@ -732,6 +747,15 @@ local function initializeLayerPanel()
                 local reading = foreverReader:GetReading(mapID)
                 local description = reading and reading.peerConfirmed and "LAYER_LOCAL_MATCHED_DESC" or "LAYER_LOCAL_READING_DESC"
                 tooltip:AddLine(iRC:Text(description), 0.78, 0.78, 0.78, true)
+                if reading and foreverReader:UsesSessionRecognition() then
+                    if reading.returned then
+                        local away = math.floor(reading.returnedAfter or 0)
+                        tooltip:AddLine(iRC:Text("LAYER_LOCAL_RETURNED_DESC", math.floor(away / 60), away % 60), 0.48, 0.90, 0.54, true)
+                    elseif reading.provisional then
+                        tooltip:AddLine(iRC:Text("LAYER_LOCAL_PROVISIONAL_DESC"), 0.78, 0.78, 0.78, true)
+                    end
+                    tooltip:AddLine(iRC:Text("LAYER_LOCAL_NPC_COUNT", #(reading.entry.guidOrder or {})), 0.78, 0.78, 0.78)
+                end
                 if reading and reading.entry.references and next(reading.entry.references) then
                     local references = {}
                     for reference in pairs(reading.entry.references) do references[#references + 1] = reference end
@@ -906,7 +930,9 @@ function GuildMap:PrintWorldReferences()
             end
             references[#references + 1] = text
         end
-        local line = iRC:Text("LAYER_WORLD_REFERENCE_LINE", row.number, table.concat(references, ", "))
+        local description = #references > 0 and table.concat(references, ", ") or iRC:Text("LAYER_WORLD_NO_NPC_OBSERVATIONS")
+        local line = iRC:Text("LAYER_WORLD_REFERENCE_LINE", row.number, description)
+        if row.npcCount then line = line .. iRC:Text("LAYER_WORLD_NPC_COUNT", row.npcCount) end
         local matches = {}
         for _, other in ipairs(rows) do
             if row.matches[other.number] then
@@ -932,7 +958,11 @@ function GuildMap:UpdateLocalLayerDisplay()
         local value, phase, changedUntil, mapID
         if visible then
             mapID = currentPlayerMapId()
-            value, phase, changedUntil = localLayerPresentation(mapID)
+            local travelling = foreverReader:UsesSessionRecognition() and safeGroupValue(UnitOnTaxi, "player") == true
+            if foreverReader:UsesSessionRecognition() and mapID and not travelling then
+                foreverReader:Reset(mapID, GetTime(), "zone")
+            end
+            value, phase, changedUntil = localLayerPresentation(not travelling and mapID or nil)
         end
         if changedUntil ~= layerStatusRefreshAt then
             layerStatusRefreshAt = changedUntil
@@ -947,7 +977,7 @@ function GuildMap:UpdateLocalLayerDisplay()
         for _, text in pairs({ mapControls and mapControls.layerLabel, layerPanel and layerPanel.value }) do
             if visible then
                 text:SetText(value)
-                if phase == "waiting" or phase == "transfer" then text:SetTextColor(0.72, 0.72, 0.72)
+                if phase == "waiting" or phase == "transfer" or phase == "unverified" then text:SetTextColor(0.72, 0.72, 0.72)
                 else text:SetTextColor(1, 0.82, 0.35) end
             end
         end
@@ -1125,6 +1155,17 @@ local function canReadForeverLayer()
 end
 
 local function observeForeverLayer(unit, mapId, now)
+    if iRC:IsSecretValue(unit) or type(unit) ~= "string" then return false end
+    if foreverReader:UsesSessionRecognition() then
+        if UnitIsVisible then
+            local visible, readable = safeGroupValue(UnitIsVisible, unit)
+            if not readable or visible ~= true then return false end
+        end
+        if UnitPhaseReason then
+            local phase, readable = safeGroupValue(UnitPhaseReason, unit)
+            if not readable or phase ~= nil then return false end
+        end
+    end
     local guid = readLayerGuid(unit)
     local zoneUID, serverId, instanceId = parseWorldLayerGuid(guid)
     if not serverId then return false end
@@ -1222,16 +1263,23 @@ end
 local foreverScanUnits = { "target", "mouseover", "softinteract", "softfriend", "softenemy", "npc" }
 
 local function scanForeverLayer(mapId, now)
+    local changed, multiple = false, foreverReader:UsesSessionRecognition()
     for _, unit in ipairs(foreverScanUnits) do
-        if observeForeverLayer(unit, mapId, now) then return true end
+        if observeForeverLayer(unit, mapId, now) then
+            changed = true
+            if not multiple then return true end
+        end
     end
     local plates, readable = safeGroupValue(C_NamePlate and C_NamePlate.GetNamePlates)
-    if not readable or type(plates) ~= "table" then return false end
+    if not readable or type(plates) ~= "table" then return changed end
     for _, plate in ipairs(plates) do
         local unit = safeGroupValue(namePlateUnit, plate)
-        if unit and observeForeverLayer(unit, mapId, now) then return true end
+        if unit and observeForeverLayer(unit, mapId, now) then
+            changed = true
+            if not multiple then return true end
+        end
     end
-    return false
+    return changed
 end
 
 function GuildMap:RefreshLocalLayerEvidence()
@@ -2401,6 +2449,9 @@ if foreverActions then
     end
 end
 if foreverReader then
+    if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid("PLAYER_CONTROL_GAINED") then
+        frame:RegisterEvent("PLAYER_CONTROL_GAINED")
+    end
     for event in pairs(foreverUnitEvents) do
         if not C_EventUtils or not C_EventUtils.IsEventValid or C_EventUtils.IsEventValid(event) then
             frame:RegisterEvent(event)
@@ -2422,12 +2473,30 @@ local function scheduleLayerEvidenceRefresh(delay)
 end
 
 local function restartForeverLayerReading(reason)
-    foreverReader:Reset(currentPlayerMapId(), GetTime(), reason)
+    local visible = shouldShowLayerPanel()
+    local mapID = currentPlayerMapId()
+    local now = GetTime()
+    if foreverReader:UsesSessionRecognition() then
+        local inInstance = safeGroupValue(IsInInstance) == true
+        local travelling = safeGroupValue(UnitOnTaxi, "player") == true
+        if inInstance or not visible or travelling then
+            -- End the previous visit even when the display is hidden or the
+            -- player is flying. Do not allocate numbers for passing maps.
+            if inInstance or (mapID and foreverReader.mapId and mapID ~= foreverReader.mapId) then
+                foreverReader:Reset(nil, now, "leave")
+            end
+        else
+            foreverReader:Reset(mapID, now, reason)
+        end
+    else
+        foreverReader:Reset(visible and mapID or nil, now, reason)
+    end
     GuildMap:UpdateLocalLayerDisplay()
     layerScanGeneration = layerScanGeneration + 1
     if shouldShowLayerPanel() then
         scheduleLayerEvidenceRefresh(reason == "transfer" and 3.2 or 1.2)
         scheduleLayerEvidenceRefresh(8.2)
+        if foreverReader:UsesSessionRecognition() then scheduleLayerEvidenceRefresh(12.2) end
     end
 end
 
@@ -2449,7 +2518,30 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if layerPanelAvailable then
             initializeLayerPanel()
             GuildMap:UpdateLocalLayerDisplay()
-            if not foreverReader and not layerPanelTicker and C_Timer and C_Timer.NewTicker then
+            if foreverReader and foreverReader:UsesSessionRecognition() and not layerPanelTicker and C_Timer and C_Timer.NewTicker then
+                layerPanelTicker = C_Timer.NewTicker(20, function()
+                    local now = GetTime()
+                    local changed = foreverReader:PruneHistory(now)
+                    if foreverActions then foreverActions:PruneExpired(now) end
+                    if not canReadForeverLayer() then
+                        if shouldShowLayerPanel() and layerScanBlockedByCombat()
+                            and safeGroupValue(UnitOnTaxi, "player") ~= true then
+                            -- Retain the current visit during long fights without reading NPCs.
+                            local mapID = currentPlayerMapId()
+                            if mapID and mapID == foreverReader.mapId then
+                                changed = foreverReader:Reset(mapID, now, "zone") or changed
+                            end
+                        end
+                        if changed and shouldShowLayerPanel() then GuildMap:UpdateLocalLayerDisplay() end
+                        return
+                    end
+                    local mapID = currentPlayerMapId()
+                    local mapChanged = foreverReader:Reset(mapID, now, "zone")
+                    local reading = foreverReader:GetReading(mapID)
+                    if changed or mapChanged or not reading then GuildMap:UpdateLocalLayerDisplay() end
+                    if not reading or reading.provisional then GuildMap:RefreshLocalLayerEvidence() end
+                end)
+            elseif not foreverReader and not layerPanelTicker and C_Timer and C_Timer.NewTicker then
                 layerPanelTicker = C_Timer.NewTicker(15, function()
                     broadcastLayerTransition()
                     GuildMap:UpdateLocalLayerDisplay()
@@ -2473,6 +2565,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
             scheduleLayerEvidenceRefresh(0.5)
             scheduleLayerEvidenceRefresh(1.5)
         end
+    elseif event == "PLAYER_CONTROL_GAINED" then
+        if foreverReader then restartForeverLayerReading("zone") end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         if foreverReader then
             restartForeverLayerReading("zone")
@@ -2558,7 +2652,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "GROUP_JOINED" and foreverActions then
         foreverActions:OnGroupJoined(...)
     elseif event == "GROUP_LEFT" and foreverActions then
-        foreverActions:OnGroupLeft()
+        foreverActions:OnGroupLeft(...)
     elseif event == "GROUP_ROSTER_UPDATE" then
         if foreverActions then foreverActions:RecheckHostOffAfterShard() end
         if iRC.DeferPvPRosterCheck and iRC:DeferPvPRosterCheck("guild-map", refreshGroupRoster) then

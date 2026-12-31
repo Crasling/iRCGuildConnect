@@ -784,14 +784,14 @@ print("PASS: compact member rows, full profession hover, confirmed identities, l
 
 do
     local oldCursor, oldWhisper, oldIdentity, oldNotes = GetCursorPosition, addon.OpenWhisper, addon.Identity, addon.MemberNotes
-    local oldPermission, oldGuildMaster, oldTestAdmin = addon.HasGuildPermission, addon.IsGuildMaster, addon.IsTestAdmin
+    local oldPermission, oldGuildMaster = addon.HasGuildPermission, addon.IsGuildMaster
     local oldPopup, oldDialogs = StaticPopup_Show, StaticPopupDialogs
     local selected, whispered, assigned, notes, cleared
     local authorized, notesAllowed = false, false
     local main, alt, other = { name = "First Main" }, { name = "Second Alt" }, { name = "Other Member" }
     GetCursorPosition = function() return 400, 300 end
     function addon:IsGuildMaster() return false end
-    function addon:IsTestAdmin() return false end
+
     function addon:HasGuildPermission(permission) return authorized and permission == "identity" end
     function addon:OpenWhisper(name) whispered = name end
     addon.Identity = {
@@ -875,7 +875,7 @@ do
     menu:Hide()
 
     GetCursorPosition, addon.OpenWhisper, addon.Identity, addon.MemberNotes = oldCursor, oldWhisper, oldIdentity, oldNotes
-    addon.HasGuildPermission, addon.IsGuildMaster, addon.IsTestAdmin = oldPermission, oldGuildMaster, oldTestAdmin
+    addon.HasGuildPermission, addon.IsGuildMaster = oldPermission, oldGuildMaster
     StaticPopup_Show, StaticPopupDialogs = oldPopup, oldDialogs
     print("PASS: compact member menu, inline character actions, permission checks, and action targets")
 end
@@ -1015,7 +1015,7 @@ function addon:NormalizeGuildRace(value)
 end
 function addon:IsAddonResponseRequired() return false end
 function addon:HasGuildPermission() return false end
-function addon:IsTestAdminGuildMaster() return false end
+
 function addon:GetConnection() return { guildName = "Example Guild" } end
 addon.Identity.GetMainCharacterName = function(_, name)
     if name == "Main Human" or name == "Alt Undead" then return "Main Human" end

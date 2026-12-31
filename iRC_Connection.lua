@@ -83,7 +83,7 @@ local function profileWireParts(profile)
         tostring(math.floor((tonumber(evidence.endedAt) or 0) / SECONDS_PER_DAY)),
         "0",
         profile.shareGlobalRaceGrid and "1" or "0",
-        profile.testGuildMasterOverride and "1" or "0",
+        "0", -- Reserved former test-admin field; keep the wire layout compatible.
         profile.hideChatIcon and "1" or "0",
         profile.currentGroupRuleViolation and "1" or "0",
         profile.deadGuid or "",
@@ -111,7 +111,6 @@ local function profileFromWire(parts, startIndex)
         },
         lastSeen = time(),
         shareGlobalRaceGrid = parts[startIndex + 17] == "1",
-        testGuildMasterOverride = parts[startIndex + 18] == "1",
         hideChatIcon = parts[startIndex + 19] == "1",
         currentGroupRuleViolation = parts[startIndex + 20] == "1",
         deadGuid = parts[startIndex + 21] or "",
@@ -191,7 +190,6 @@ function iRC:GetLocalProfile()
         race = raceFile or raceName or "Unknown", class = classFile or "UNKNOWN", level = UnitLevel("player") or 1,
         selfFound = self:GetSelfFoundState(), selfFoundEvidence = self:GetSelfFoundEvidence(),
         shareGlobalRaceGrid = true,
-        testGuildMasterOverride = self:IsTestAdminGuildMaster(),
         hideChatIcon = iRCCharDB and iRCCharDB.hideChatIcon == true,
         deadGuid = deadGuid,
         deathStateKnown = true,
@@ -284,49 +282,25 @@ end
 
 -- Rule authority ------------------------------------------------------------
 
--- Authority is derived from the live guild roster, not from names supplied by
--- incoming packets. Test-admin overrides are deliberately limited to known
--- test accounts.
-local function getRosterRank(name)
-    if type(name) ~= "string" or not GetNumGuildMembers or not GetGuildRosterInfo then return nil end
-    local wanted = iRC:NormalizeName(name)
-    for index = 1, GetNumGuildMembers(true) do
-        local memberName, _, rankIndex = GetGuildRosterInfo(index)
-        if iRC:NormalizeName(memberName) == wanted then return tonumber(rankIndex) end
-    end
-end
-
-local function getRulesRank(name, connection)
-    local key = iRC:NormalizeName(name)
-    local profile = connection and connection.members and connection.members[key]
-    if key == iRC:NormalizeName(iRC:GetPlayerName()) and iRC:IsTestAdminGuildMaster() then return 0 end
-    if profile and profile.testGuildMasterOverride == true and iRC:IsTestAdminName(name) then return 0 end
-    local rankIndex = getRosterRank(name)
-    return type(rankIndex) == "number" and rankIndex >= 0 and rankIndex or nil
+-- Rule authority comes exclusively from the live guild roster.
+local function getRulesRank(name)
+    return iRC:GetGuildMemberRankIndex(name)
 end
 
 local function rankHasGuildMasterAuthority(rankIndex, connection)
     if type(rankIndex) ~= "number" then return false end
     if rankIndex == 0 then return true end
-    local delegatedRank = math.max(0, math.min(9,
-        math.floor(tonumber(connection and connection.guildMasterRank) or 0)))
+    local delegatedRank = iRC:GetGuildMasterRank(connection)
     return delegatedRank > 0 and rankIndex <= delegatedRank
 end
 
 local function rankHasDelegatedPermission(rankIndex, connection, memberName)
     if type(rankIndex) ~= "number" or not connection then return false end
     if rankHasGuildMasterAuthority(rankIndex, connection) then return true end
-    local memberEntry = memberName and connection.memberPermissions
-        and connection.memberPermissions[iRC:NormalizeName(memberName)]
-    if memberEntry and memberEntry.permissions then
-        for permission in pairs(iRC.DefaultRankPermissions) do
-            if permission:sub(1, 5) ~= "notes" and memberEntry.permissions[permission] == true then return true end
-        end
-    end
-    for permission, defaultRank in pairs(iRC.DefaultRankPermissions) do
-        local allowedRank = connection.rankPermissions and tonumber(connection.rankPermissions[permission])
-        if allowedRank == nil then allowedRank = defaultRank end
-        if permission:sub(1, 5) ~= "notes" and allowedRank ~= nil and rankIndex <= allowedRank then return true end
+    for permission in pairs(iRC.DefaultRankPermissions) do
+        if permission:sub(1, 5) ~= "notes"
+            and (iRC:GuildRankHasPermission(rankIndex, permission, connection)
+                or iRC:GetGuildMemberPermission(memberName, permission, connection)) then return true end
     end
     return false
 end
@@ -345,7 +319,7 @@ local function getRulesAuthority()
             bestName, bestRank = name, rank
         end
     end
-    consider(ownName, getRulesRank(ownName, connection))
+    consider(ownName, getRulesRank(ownName))
     local count = GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers(true) or 0
     for index = 1, count do
         local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(index)
@@ -354,7 +328,7 @@ local function getRulesAuthority()
             local lastSeen = profile and tonumber(profile.lastSeen)
             if lastSeen and lastSeen >= (iRC.ConnectionSessionStartedAt or 0)
                 and lastSeen <= now and now - lastSeen <= RULE_AUTHORITY_TIMEOUT then
-                consider(name, getRulesRank(name, connection))
+                consider(name, getRulesRank(name))
             end
         end
     end
@@ -526,8 +500,13 @@ function iRC:SendMemberPermissions(memberName, targetName, force)
             local name = tostring(entry.name or memberName or ""):gsub("[%c]", ""):sub(1, 80)
             local timestamp = math.floor(tonumber(entry.timestamp) or 0)
             if timestamp <= 0 then timestamp = time(); entry.timestamp = timestamp end
-            local source = tostring(entry.source or self:GetPlayerName()):gsub("[%c]", ""):sub(1, 80)
-            local mask = memberPermissionsMask(entry.permissions)
+            local source = self:IsGuildMasterName(entry.source, connection) and entry.source or self:GetPlayerName()
+            source = tostring(source):gsub("[%c]", ""):sub(1, 80)
+            local permissions = {}
+            for _, permission in ipairs(self.PermissionOrder) do
+                if self:GetGuildMemberPermission(name, permission, connection) then permissions[permission] = true end
+            end
+            local mask = memberPermissionsMask(permissions)
             local payload = table.concat({ "MEMBER_PERMISSIONS", WIRE_VERSION, name, tostring(mask),
                 tostring(timestamp), source, memberPermissionsChecksum(name, mask, timestamp, source) }, SEP)
             if send(self.Prefix, payload, targetName and "WHISPER" or "GUILD", targetName) then sentAny = true end
@@ -556,29 +535,33 @@ function iRC:SendRankPermissions(targetName, force)
     if timestamp <= 0 then
         timestamp = time(); connection.rankPermissionsTimestamp = timestamp
     end
-    local wire = rankPermissionsWire(connection.rankPermissions)
+    local permissions = {}
+    for _, permission in ipairs(self.PermissionOrder) do
+        permissions[permission] = self:GetGuildRankPermission(permission, connection)
+    end
+    local wire = rankPermissionsWire(permissions)
     send(self.Prefix, table.concat({ "RANK_PERMISSIONS", WIRE_VERSION, wire, tostring(timestamp),
         rulesBackupChecksum(wire .. SEP .. timestamp) }, SEP), targetName and "WHISPER" or "GUILD", targetName)
-    local rosterHistory = tostring(math.max(0, math.min(9, math.floor(tonumber(connection.rankPermissions.rosterHistory)
+    local rosterHistory = tostring(math.max(0, math.min(9, math.floor(tonumber(permissions.rosterHistory)
         or self.DefaultRankPermissions.rosterHistory))))
     send(self.Prefix, table.concat({ "ROSTER_HISTORY_PERMISSION", WIRE_VERSION, rosterHistory, tostring(timestamp),
         rulesBackupChecksum(rosterHistory .. SEP .. timestamp) }, SEP), targetName and "WHISPER" or "GUILD", targetName)
-    local memberRemoval = tostring(math.max(0, math.min(9, math.floor(tonumber(connection.rankPermissions.memberRemoval)
+    local memberRemoval = tostring(math.max(0, math.min(9, math.floor(tonumber(permissions.memberRemoval)
         or self.DefaultRankPermissions.memberRemoval))))
     send(self.Prefix, table.concat({ "MEMBER_REMOVAL_PERMISSION", WIRE_VERSION, memberRemoval, tostring(timestamp),
         rulesBackupChecksum(memberRemoval .. SEP .. timestamp) }, SEP), targetName and "WHISPER" or "GUILD", targetName)
-    local identity = tostring(math.max(0, math.min(9, math.floor(tonumber(connection.rankPermissions.identity)
+    local identity = tostring(math.max(0, math.min(9, math.floor(tonumber(permissions.identity)
         or self.DefaultRankPermissions.identity))))
     send(self.Prefix, table.concat({ "IDENTITY_PERMISSION", WIRE_VERSION, identity, tostring(timestamp),
         rulesBackupChecksum(identity .. SEP .. timestamp) }, SEP), targetName and "WHISPER" or "GUILD", targetName)
     local rankManagement = tostring(math.max(0, math.min(9,
-        math.floor(tonumber(connection.rankPermissions.rankManagement)
+        math.floor(tonumber(permissions.rankManagement)
             or self.DefaultRankPermissions.rankManagement))))
     send(self.Prefix, table.concat({ "RANK_MANAGEMENT_PERMISSION", WIRE_VERSION, rankManagement, tostring(timestamp),
         rulesBackupChecksum(rankManagement .. SEP .. timestamp) }, SEP),
         targetName and "WHISPER" or "GUILD", targetName)
     local recruitment = tostring(math.max(0, math.min(9,
-        math.floor(tonumber(connection.rankPermissions.recruitment)
+        math.floor(tonumber(permissions.recruitment)
             or self.DefaultRankPermissions.recruitment))))
     send(self.Prefix, table.concat({ "RECRUITMENT_PERMISSION", WIRE_VERSION, recruitment, tostring(timestamp),
         rulesBackupChecksum(recruitment .. SEP .. timestamp) }, SEP),
@@ -984,7 +967,6 @@ function iRC:SendConnectionRules(targetName, force)
     -- sync remains immediate, while routine relays wait for the final edit.
     if pendingRulesBroadcast and not force then return false end
     if not force and self:DeferLowTraffic("traffic:rules:" .. tostring(targetName or "guild"), function() iRC:SendConnectionRules(targetName, force) end) then return false end
-    if self:SuppressesRuleSending() then return false end
     local isBroadcaster = self:IsRulesetBroadcaster()
     if not self:IsGuildConnectionActive() or not isBroadcaster then return end
     local rules = self:GetConnectionRules()
@@ -1256,7 +1238,7 @@ function iRC:UploadOfficerIncidentsToGM(targetName)
         local _, _, playerRankIndex = GetGuildInfo("player")
         ownRankIndex = playerRankIndex
     end
-    if ownRankIndex ~= 1 or getRosterRank(targetName) ~= 0 then return false end
+    if ownRankIndex ~= 1 or getRulesRank(targetName) ~= 0 then return false end
     local targetKey, now = self:NormalizeName(targetName), time()
     if incidentUploadAt[targetKey] and now - incidentUploadAt[targetKey] < 300 then return false end
     incidentUploadAt[targetKey] = now
@@ -1377,14 +1359,28 @@ local function handleMessage(prefix, message, distribution, sender)
         return
     end
     if kind == "GUILD_ACTIVATION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
+        if parts[3] ~= "0" and parts[3] ~= "1" then return end
         local active = parts[3] == "1"
-        -- Any elected rank may relay an active connection to a new member, but
-        -- only the actual Guild Master may turn an established guild off.
-        if not active and not iRC:IsGuildMasterName(sender) then return end
         local connection = iRC:GetConnection()
-        local savedTimestamp = math.max(0, math.floor(tonumber(connection and connection.activationTimestamp) or 0))
+        if not connection then return end
+        local savedTimestamp = math.max(0, math.floor(tonumber(connection.activationTimestamp) or 0))
         local incomingTimestamp = tonumber(parts[4])
         local source = tostring(parts[5] or sender):gsub("[%c]", ""):sub(1, 80)
+        local senderRank, sourceRank = getRulesRank(sender), getRulesRank(source)
+        local sourceIsSender = iRC:NormalizeName(source) == iRC:NormalizeName(sender)
+        local sourceIsGuildMaster = rankHasGuildMasterAuthority(sourceRank, connection)
+
+        -- A relay cannot legitimize an activation created by an old test admin.
+        -- A real delegated officer can establish a new connection through the
+        -- automatic bootstrap path; established inactive guilds need a GM.
+        if not senderRank or not sourceRank then return end
+        if active then
+            if not sourceIsGuildMaster and (not rankHasDelegatedPermission(sourceRank, connection, source)
+                or savedTimestamp > 0) then return end
+            if not sourceIsSender and not rankHasGuildMasterAuthority(senderRank, connection) then return end
+        elseif not sourceIsGuildMaster or not rankHasGuildMasterAuthority(senderRank, connection) then
+            return
+        end
         -- Old activation packets carried no timestamp. They may bootstrap a
         -- completely new guild, but can never disable or overwrite saved state.
         if not incomingTimestamp then
@@ -1503,7 +1499,7 @@ local function handleMessage(prefix, message, distribution, sender)
             ownRankIndex = playerRankIndex
         end
         local occurredAt = tonumber(parts[5])
-        if ownRankIndex == 0 and getRosterRank(sender) == 1 and parts[3] and parts[3] ~= "" and occurredAt
+        if ownRankIndex == 0 and getRulesRank(sender) == 1 and parts[3] and parts[3] ~= "" and occurredAt
             and occurredAt <= time() + 300 and occurredAt >= time() - 86400 then
             iRC:StoreOfficerIncident({
                 id = cleanWireText(parts[3], 70), reporter = cleanWireText(parts[4], 60),
@@ -1516,13 +1512,18 @@ local function handleMessage(prefix, message, distribution, sender)
         -- Permission packets are accepted only from the appropriate authority.
         -- Each value is range-checked and tied to its timestamp by a checksum.
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
-        if senderRank == 0 and value and value >= 0 and value <= 9 and timestamp and timestamp > 0
+        local unverifiedRank = (tonumber(connection.guildMasterRank) or 0) > 0 and iRC:GetGuildMasterRank(connection) == 0
+        if senderRank == 0 and value and value >= 0 and value <= 9 and value == math.floor(value) and timestamp and timestamp > 0
             and timestamp <= now + 300 and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
-            and timestamp >= math.floor(tonumber(connection.guildMasterRankTimestamp) or 0) then
-            connection.guildMasterRank = math.floor(value)
+            and (unverifiedRank or timestamp >= math.floor(tonumber(connection.guildMasterRankTimestamp) or 0)) then
+            if unverifiedRank and connection.managementConnectionStatus then
+                connection.managementConnectionStatus.guildMasterRank = nil
+            end
+            connection.guildMasterRank = value
+            connection.guildMasterRankConfirmedValue = value
             connection.guildMasterRankTimestamp = math.floor(timestamp)
             iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now, "guildMasterRank")
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
@@ -1530,7 +1531,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "RANK_PERMISSIONS" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local wire, timestamp, checksum = tostring(parts[3] or ""), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and timestamp and timestamp > 0 and timestamp <= now + 300
@@ -1543,8 +1544,10 @@ local function handleMessage(prefix, message, distribution, sender)
                 count = count + 1; values[count] = math.floor(parsedValue)
             end
             if count == 6 then
+                connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
                 for index, key in ipairs({ "verification", "presence", "incidents", "tradeExceptions", "notifications", "homepage" }) do
                     connection.rankPermissions[key] = values[index]
+                    connection.rankPermissionAuthors[key] = { source = sender, rank = values[index] }
                 end
                 connection.rankPermissionsTimestamp = math.floor(timestamp)
                 iRC:RecordManagementConnectionStatus("permissions", sender, timestamp, sender, now, "rankPermissions")
@@ -1554,43 +1557,49 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "ROSTER_HISTORY_PERMISSION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and value and value >= 0 and value <= 9 and timestamp and timestamp > 0
             and timestamp <= now + 300 and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
             and timestamp >= math.floor(tonumber(connection.rankPermissionsTimestamp) or 0) then
             connection.rankPermissions.rosterHistory = math.floor(value)
+            connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+            connection.rankPermissionAuthors.rosterHistory = { source = sender, rank = connection.rankPermissions.rosterHistory }
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.ConnectionDashboard then iRC.ConnectionDashboard:RefreshIfShown() end
         end
     elseif kind == "MEMBER_REMOVAL_PERMISSION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and value and value >= 0 and value <= 9 and timestamp and timestamp > 0
             and timestamp <= now + 300 and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
             and timestamp >= math.floor(tonumber(connection.rankPermissionsTimestamp) or 0) then
             connection.rankPermissions.memberRemoval = math.floor(value)
+            connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+            connection.rankPermissionAuthors.memberRemoval = { source = sender, rank = connection.rankPermissions.memberRemoval }
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
         end
     elseif kind == "IDENTITY_PERMISSION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and value and value >= 0 and value <= 9 and timestamp and timestamp > 0
             and timestamp <= now + 300 and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
             and timestamp >= math.floor(tonumber(connection.rankPermissionsTimestamp) or 0) then
             connection.rankPermissions.identity = math.floor(value)
+            connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+            connection.rankPermissionAuthors.identity = { source = sender, rank = connection.rankPermissions.identity }
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
         end
     elseif kind == "RANK_MANAGEMENT_PERMISSION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and value and value >= 0 and value <= 9
@@ -1598,12 +1607,14 @@ local function handleMessage(prefix, message, distribution, sender)
             and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
             and timestamp >= math.floor(tonumber(connection.rankPermissionsTimestamp) or 0) then
             connection.rankPermissions.rankManagement = value
+            connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+            connection.rankPermissionAuthors.rankManagement = { source = sender, rank = connection.rankPermissions.rankManagement }
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
         end
     elseif kind == "RECRUITMENT_PERMISSION" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp, checksum = tonumber(parts[3]), tonumber(parts[4]), tostring(parts[5] or ""):lower()
         local now = time()
         if rankHasGuildMasterAuthority(senderRank, connection) and value and value >= 0 and value <= 9
@@ -1611,12 +1622,14 @@ local function handleMessage(prefix, message, distribution, sender)
             and checksum == rulesBackupChecksum(tostring(parts[3]) .. SEP .. timestamp)
             and timestamp >= math.floor(tonumber(connection.rankPermissionsTimestamp) or 0) then
             connection.rankPermissions.recruitment = value
+            connection.rankPermissionAuthors = connection.rankPermissionAuthors or {}
+            connection.rankPermissionAuthors.recruitment = { source = sender, rank = connection.rankPermissions.recruitment }
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
             if iRC.MainUI then iRC.MainUI:RefreshIfShown() end
         end
     elseif kind == "MEMBER_PERMISSIONS" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local name = cleanWireText(parts[3], 80)
         local mask, timestamp = tonumber(parts[4]), tonumber(parts[5])
         local source, checksum = cleanWireText(parts[6], 80), tostring(parts[7] or ""):lower()
@@ -1625,22 +1638,28 @@ local function handleMessage(prefix, message, distribution, sender)
         local current = connection and connection.memberPermissions and connection.memberPermissions[key]
         if connection and rankHasGuildMasterAuthority(senderRank, connection) and name ~= ""
             and iRC:IsGuildMemberName(name) and mask and mask == math.floor(mask) and mask >= 0 and mask <= 2047
-            and timestamp and timestamp > 0 and timestamp <= now + 300 and source ~= ""
+            and timestamp and timestamp > 0 and timestamp <= now + 300
+            and iRC:IsGuildMasterName(source)
             and checksum == memberPermissionsChecksum(name, math.floor(mask), math.floor(timestamp), source)
             and timestamp >= math.floor(tonumber(current and current.timestamp) or 0) then
-            local permissions = {}
+            local permissions, permissionProof = {}, {}
             -- The note grants have an independent timestamp and can arrive
             -- before this older packet. Do not erase them on reordering.
             for _, permission in ipairs({ "notesView", "notesAdd", "notesManage" }) do
                 permissions[permission] = current and current.permissions and current.permissions[permission] or nil
             end
             for index, permission in ipairs(iRC.PermissionOrder or {}) do
-                if index <= 11 and math.floor(mask / (2 ^ (index - 1))) % 2 == 1 then permissions[permission] = true end
+                if index <= 11 and math.floor(mask / (2 ^ (index - 1))) % 2 == 1 then
+                    permissions[permission], permissionProof[permission] = true, true
+                end
             end
             connection.memberPermissions[key] = {
                 name = iRC:FormatPlayerName(name), permissions = permissions,
-                timestamp = math.floor(timestamp), source = source,
+                timestamp = math.floor(timestamp), source = source, permissionSender = sender,
+                permissionProof = permissionProof,
                 notePermissionsTimestamp = current and current.notePermissionsTimestamp,
+                notePermissionsSource = current and current.notePermissionsSource,
+                notePermissionProof = current and current.notePermissionProof,
             }
             iRC:RecordManagementConnectionStatus("permissions", source, timestamp, sender, now, "memberPermissions")
             if key == iRC:NormalizeName(iRC:GetPlayerName()) and connection.rulesBootstrap == true
@@ -1655,7 +1674,7 @@ local function handleMessage(prefix, message, distribution, sender)
         -- Notification settings have their own wire version because the mask's
         -- meaning changed in an older release and cannot be guessed safely.
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local senderIsGuildMaster = rankHasGuildMasterAuthority(senderRank, connection)
         local receiverIsGuildMaster = iRC:IsGuildMaster()
         local enabled = parts[3] == "1"
@@ -1665,7 +1684,7 @@ local function handleMessage(prefix, message, distribution, sender)
         local warningMask = parts[7] and math.max(0, math.min(7, math.floor(tonumber(parts[7]) or 0))) or nil
         local now = GetServerTime and GetServerTime() or time()
         if iRC:GuildMemberHasPermission(sender, "notifications") and timestamp and timestamp > 0 and timestamp <= now + 300
-            and warningMask ~= nil and source ~= ""
+            and warningMask ~= nil and iRC:GuildMemberHasPermission(source, "notifications")
             and checksum == guildSettingsChecksum(enabled, timestamp, source, warningMask) then
             local connection = iRC:GetConnection()
             local settings = connection.guildNotifications
@@ -1719,7 +1738,7 @@ local function handleMessage(prefix, message, distribution, sender)
             handleMessage(prefix, message, distribution, sender)
         end) then return end
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local value, timestamp = tostring(parts[3] or ""), tonumber(parts[4])
         local editedBy = tostring(parts[5] or ""):gsub("[%c]", ""):sub(1, 80)
         local checksum = tostring(parts[6] or ""):lower()
@@ -1728,7 +1747,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and not iRC:ContainsProfanity(value)
             and iRC:GuildMemberHasPermission(sender, "homepage")
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
-            and editedBy ~= "" and checksum == rulesBackupChecksum(value .. SEP .. timestamp .. SEP .. editedBy) then
+            and iRC:GuildMemberHasPermission(editedBy, "homepage") and checksum == rulesBackupChecksum(value .. SEP .. timestamp .. SEP .. editedBy) then
             saved.text, saved.timestamp, saved.editedBy = value, math.floor(timestamp), editedBy
             iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageDescription")
             scheduleReceivedManagementUIRefresh()
@@ -1739,14 +1758,14 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GUILD_HOMEPAGE_ICON" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local icon, timestamp = tonumber(parts[3]), tonumber(parts[4])
         local editedBy, checksum = tostring(parts[5] or ""):gsub("[%c]", ""):sub(1, 80), tostring(parts[6] or ""):lower()
         local saved = connection.guildHomepageIcon
         if icon and icon == math.floor(icon) and icon >= 1 and icon <= #iRC.GuildHomepageIcons
             and iRC:GuildMemberHasPermission(sender, "homepage")
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
-            and editedBy ~= "" and checksum == rulesBackupChecksum(table.concat({ icon, timestamp, editedBy }, SEP)) then
+            and iRC:GuildMemberHasPermission(editedBy, "homepage") and checksum == rulesBackupChecksum(table.concat({ icon, timestamp, editedBy }, SEP)) then
             saved.icon, saved.timestamp, saved.editedBy = icon, math.floor(timestamp), editedBy
             iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageIcon")
             if iRC.RefreshOptionsIfShown then iRC:RefreshOptionsIfShown() end
@@ -1757,7 +1776,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GUILD_HOMEPAGE_CLASSES" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local mode = tostring(parts[3] or "")
         local minLevel, maxLevel, timestamp = tonumber(parts[4]), tonumber(parts[5]), tonumber(parts[6])
         local editedBy = tostring(parts[7] or ""):gsub("[%c]", ""):sub(1, 80)
@@ -1769,7 +1788,7 @@ local function handleMessage(prefix, message, distribution, sender)
             and maxLevel and maxLevel == math.floor(maxLevel) and maxLevel >= minLevel and maxLevel <= 60
             and iRC:GuildMemberHasPermission(sender, "homepage")
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
-            and editedBy ~= "" and checksum == rulesBackupChecksum(fingerprint) then
+            and iRC:GuildMemberHasPermission(editedBy, "homepage") and checksum == rulesBackupChecksum(fingerprint) then
             saved.mode, saved.minLevel, saved.maxLevel = mode, minLevel, maxLevel
             saved.timestamp, saved.editedBy = math.floor(timestamp), editedBy
             iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageClasses")
@@ -1781,7 +1800,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GUILD_HOMEPAGE_TAG" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local tag, timestamp = tostring(parts[3] or ""), tonumber(parts[4])
         local editedBy = tostring(parts[5] or ""):gsub("[%c]", ""):sub(1, 80)
         local checksum = tostring(parts[6] or ""):lower()
@@ -1790,7 +1809,7 @@ local function handleMessage(prefix, message, distribution, sender)
         if (tag == "NORMAL" or tag == "PVE" or tag == "PVP" or tag == "RP")
             and iRC:GuildMemberHasPermission(sender, "homepage")
             and timestamp and timestamp > math.floor(tonumber(saved.timestamp) or 0) and timestamp <= time() + 300
-            and editedBy ~= "" and checksum == rulesBackupChecksum(fingerprint) then
+            and iRC:GuildMemberHasPermission(editedBy, "homepage") and checksum == rulesBackupChecksum(fingerprint) then
             saved.tag, saved.timestamp, saved.editedBy = tag, math.floor(timestamp), editedBy
             iRC:RecordManagementConnectionStatus("homepage", editedBy, timestamp, sender, time(), "homepageTag")
             scheduleReceivedManagementUIRefresh()
@@ -1801,7 +1820,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GUILD_CONTACTS" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local contacts, timestamp = tostring(parts[3] or ""), tonumber(parts[4])
         local source, checksum = tostring(parts[5] or ""):gsub("[%c]", ""):sub(1, 40), tostring(parts[6] or ""):lower()
         local valid, count = #contacts <= 140, 0
@@ -1811,7 +1830,8 @@ local function handleMessage(prefix, message, distribution, sender)
         end
         if valid and iRC:GuildMemberHasPermission(sender, "homepage")
             and timestamp and timestamp > math.floor(tonumber(connection.guildContactsTimestamp) or 0) and timestamp <= time() + 300
-            and source ~= "" and checksum == rulesBackupChecksum(contacts .. SEP .. timestamp .. SEP .. source) then
+            and iRC:GuildMemberHasPermission(source, "homepage")
+            and checksum == rulesBackupChecksum(contacts .. SEP .. timestamp .. SEP .. source) then
             connection.rules.guildContacts = contacts
             connection.guildContactsTimestamp, connection.guildContactsSource = math.floor(timestamp), source
             iRC:RecordManagementConnectionStatus("homepage", source, timestamp, sender, time(), "guildContacts")
@@ -1823,7 +1843,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GUILD_CONTACT_NOTE" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local name, addedAt = tostring(parts[3] or ""), tonumber(parts[4])
         local addedBy = tostring(parts[5] or ""):gsub("[%c]", ""):sub(1, 40)
         local updatedAt, note = tonumber(parts[6]), tostring(parts[7] or "")
@@ -1844,7 +1864,7 @@ local function handleMessage(prefix, message, distribution, sender)
         end
     elseif kind == "GF_TRADE_EXCEPTIONS" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local senderIsGuildMaster = rankHasGuildMasterAuthority(senderRank, connection)
         local receiverIsGuildMaster = iRC:IsGuildMaster()
         local mask, timestamp = tonumber(parts[3]), tonumber(parts[4])
@@ -1854,7 +1874,8 @@ local function handleMessage(prefix, message, distribution, sender)
         local now = GetServerTime and GetServerTime() or time()
         if iRC:GuildMemberHasPermission(sender, "tradeExceptions")
             and mask and mask >= 0 and mask <= 255 and mask == math.floor(mask)
-            and timestamp and timestamp > 0 and timestamp <= now + 300 and source ~= ""
+            and timestamp and timestamp > 0 and timestamp <= now + 300
+            and iRC:GuildMemberHasPermission(source, "tradeExceptions")
             and itemMasks:match("^%d+,%d+,%d+,%d+,%d+$") and #itemMasks <= 45
             and checksum == tradeExceptionsChecksum(mask, itemMasks, timestamp, source)
             and validMailException(parts, mask, itemMasks, timestamp, source) then
@@ -1884,7 +1905,7 @@ local function handleMessage(prefix, message, distribution, sender)
     elseif kind == "MGMT_CONFLICT" and parts[2] == WIRE_VERSION and iRC:IsGuildMemberName(sender) then
         local connection = iRC:GetConnection()
         if not connection then return end
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         local settingKind, value = parts[3], tostring(parts[4] or "")
         local timestamp, source = tonumber(parts[5]), tostring(parts[6] or ""):gsub("[%c]", ""):sub(1, 80)
         local checksum = tostring(parts[7] or ""):lower()
@@ -1892,7 +1913,8 @@ local function handleMessage(prefix, message, distribution, sender)
         local permission = settingKind == "WELCOME" and "notifications" or nil
         local allowedRank = permission and iRC:GetGuildRankPermission(permission)
         if allowedRank and iRC:GuildMemberHasPermission(sender, permission)
-            and timestamp and timestamp > 0 and timestamp <= now + 300 and source ~= "" then
+            and timestamp and timestamp > 0 and timestamp <= now + 300
+            and iRC:GuildMemberHasPermission(source, permission) then
             if settingKind == "WELCOME" and (value == "0" or value == "1")
                 and checksum == guildSettingsChecksum(value == "1", timestamp, source) then
                 local settings, incoming = connection.guildNotifications, value == "1"
@@ -1972,7 +1994,7 @@ local function handleMessage(prefix, message, distribution, sender)
         local incomingTimestamp = validTimestamp and (tonumber(timestampHex, 16) or 0) or -1
         local savedHex = tostring(connection and connection.rulesTimestampHex or "0"):lower()
         local savedTimestamp = savedHex:match("^[0-9a-f]+$") and (tonumber(savedHex, 16) or 0) or 0
-        local senderRank = getRulesRank(sender, connection)
+        local senderRank = getRulesRank(sender)
         -- Native and explicitly delegated iRC Guild Masters have final rules
         -- authority; the timestamp gate still protects a newer local ruleset.
         local senderIsGuildMaster = rankHasGuildMasterAuthority(senderRank, connection)
@@ -2024,8 +2046,7 @@ local function handleMessage(prefix, message, distribution, sender)
             incomingClassLock = connection.rules.classLock == true
             incomingGuildClass = iRC:NormalizeGuildClass(connection.rules.guildClass)
         end
-        local timestampSourceValid = incomingTimestamp == 0
-            or (timestampSource ~= "" and iRC:IsGuildMasterName(timestampSource))
+        local timestampSourceValid = timestampSource ~= "" and iRC:IsGuildMasterName(timestampSource)
         if incomingAutomaticRules then
             timestampSourceValid = iRC:NormalizeName(timestampSource) == iRC:NormalizeName(sender)
                 and rankHasDelegatedPermission(senderRank, connection, sender)
@@ -2152,11 +2173,8 @@ local function handleMessage(prefix, message, distribution, sender)
         local sameStampClassLockMatches = replaceableRules or incomingTimestamp ~= savedTimestamp or not connection
             or connection.receivedRulesClassLock == nil
             or connection.receivedRulesClassLock == normalizedClassLockSettings
-        local authorityName, authorityRank = getRulesAuthority()
-        local senderIsAuthority = senderIsGuildMaster or senderRank ~= nil and (authorityRank == nil or senderRank < authorityRank
-            or (senderRank == authorityRank and (not authorityName
-                or distribution == "WHISPER"
-                or iRC:NormalizeName(authorityName) == iRC:NormalizeName(sender))))
+        local senderIsAuthority = senderIsGuildMaster
+            or incomingAutomaticRules and rankHasDelegatedPermission(senderRank, connection, sender)
         local timestampAccepted = validTimestamp and (incomingAutomaticRules and replaceableRules
             or replaceableRules and incomingTimestamp > 0
             or not replaceableRules and incomingTimestamp >= savedTimestamp)

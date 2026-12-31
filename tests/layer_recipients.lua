@@ -39,7 +39,6 @@ function addon:IsSecretValue(value) return value == secret end
 function addon:GetPlayerName() return "Self Name" end
 function addon:NormalizeName(name) return tostring(name or ""):lower():gsub("-", " ") end
 function addon:GetSettings() return {} end
-function addon:IsTestAdmin() return true end
 function addon:GetGuildKey() return guildKey end
 function addon:GetGuildRosterSnapshot() return guildRoster end
 function addon:HasSecretValues(...) for index = 1, select("#", ...) do if select(index, ...) == secret then return true end end return false end
@@ -258,9 +257,11 @@ env.C_ChatInfo.RegisterAddonMessagePrefix = function(prefix) registeredPrefixes[
 assert(loadfile("iRC_RaceGrid.lua", "t", env))("iRC", private)
 grid, frame = addon.RaceGrid, frames[#frames]
 frame.OnEvent(frame, "ADDON_LOADED", "iRC")
-assert(registeredPrefixes.iRCGridV1 and registeredPrefixes.iRCAdminV1
+assert(registeredPrefixes.iRCGridV1 and not registeredPrefixes.iRCAdminV1
     and not registeredPrefixes.iRCLayerV1 and not registeredPrefixes.LayerSwap,
-    "Forever keeps directory and admin comms without registering layer comms")
+    "Forever keeps directory comms without registering retired admin or unavailable layer comms")
+frame.OnEvent(frame, "CHAT_MSG_ADDON", "iRCAdminV1", "ADMIN_PRESENCE_REQUEST\t6\t123\tGuild Mate", "CHANNEL", "Guild Mate")
+assert(#sent == 0, "legacy admin requests cannot solicit a response")
 addon.GuildMap.ReceiveLayerState = function() error("Forever must ignore layer states from older clients") end
 addon.GuildMap.ReceiveLayerSwapMessage = function() error("Forever must ignore third-party layer reports") end
 receive("LAYER_STATE", "Guild Mate", "GUILD")
